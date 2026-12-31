@@ -1,4 +1,4 @@
-"""Orbit plugin entry point. Uses stdio or writes one private standalone view."""
+"""Serve the Orbit dashboard and coordination tools, or export a private dashboard snapshot."""
 
 import argparse
 import base64
@@ -11,6 +11,7 @@ import sys
 import time
 
 sys.dont_write_bytecode = True
+import teamwork
 from avatars import avatar_images, avatar_slot
 from collector import Collector, project_root, read_only, thread_id
 
@@ -115,6 +116,20 @@ def document(data=None):
 <script>{scripts}</script></body></html>"""
 
 
+def attach_tasks(data):
+    """Show task summaries only in live dashboard metadata, outside exported snapshots."""
+    sessions = data["sessions"]
+    try:
+        tasks = teamwork.previews(codex_home(), [s["id"] for s in sessions])
+    except (OSError, ValueError, sqlite3.Error):
+        data["partial"] = True
+        for session in sessions:
+            session["tasksUnavailable"] = True
+        return
+    for session in sessions:
+        session["tasks"] = tasks.get(session["id"], [])
+
+
 def call_tool(params):
     args = params.get("arguments", {})
     panel = params.get("name") == PANEL["name"]
@@ -130,10 +145,12 @@ def call_tool(params):
     except (OSError, ValueError, sqlite3.Error):
         return {"isError": True, "content": [{"type": "text", "text":
             "Cannot read Codex activity. Check the absolute workspace path, thread UUID, local Codex index and CODEX_HOME."}]}
+    attach_tasks(data)
     target = next((s for s in data["sessions"] if s["id"] == data["focus"]), None)
     summary = {"sessionCount": len(data["sessions"]), "partial": data["partial"], "observed": data["observed"],
                "focus": data["focus"], "agents": target["agents"] if target else [],
-               "messages": target["messages"] if target else []}
+               "messages": target["messages"] if target else [],
+               "undirectedInteractions": target["undirectedInteractions"] if target else 0}
     text = (f"Orbit found {len(target['agents'])} agent(s) and {len(target['messages'])} directed event(s). "
             "Coordinator is the default main thread label. Context is an estimate." if target else
             f"Orbit found {len(data['sessions'])} session(s). Select a session to view the team.")
@@ -150,8 +167,10 @@ def dispatch(method, params):
     if method == "ping":
         return {}
     if method == "tools/list":
-        return {"tools": [TOOL, PANEL]}
+        return {"tools": [TOOL, PANEL, *teamwork.TOOLS]}
     if method == "tools/call":
+        if any(tool["name"] == params.get("name") for tool in teamwork.TOOLS):
+            return teamwork.call(params, codex_home())
         return call_tool(params)
     if method == "resources/list":
         return {"resources": [{"uri": URI, "name": "Orbit", "mimeType": MIME}]}

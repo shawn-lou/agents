@@ -17,6 +17,20 @@ The absolute project path resolves to its nearest repository root. A stable proj
 
 The main thread is selected by an explicit UUID or by `CODEX_THREAD_ID` if the launcher provides it. A missing or unrelated identifier leaves a picker. Background events do not select a new conversation. Session links navigate inside the view. Copying a session ID lets the user request the same scope again.
 
+## Shared coordination records
+
+The [manual Coordinator skill](../dashboard/plugin/skills/coordinator/SKILL.md) uses the same MCP server as the dashboard. Its [coordination tools](../dashboard/plugin/teamwork.py) write only to a separate local SQLite database. Dashboard refreshes never create teams. Native Codex messages carry notifications. Recording a decision does not wake a peer.
+
+| Tool | Contract |
+| --- | --- |
+| `orbit_team_start` | Create a run and return its randomly generated team ID. Bind the main thread when available. A missing thread leaves the run detached. |
+| `orbit_team_read` | Fetch tasks, shared decisions and unexpired reservations for that ID. Give the ID only to the relevant delegates. |
+| `orbit_task_set` | Register a short assignment with its canonical owner path. Supply the current revision to update it. Complete prerequisites before starting dependent tasks. |
+| `orbit_decision_add` | Append a shareable decision and its author path. Notify affected peers separately. |
+| `orbit_reserve` and `orbit_release` | Coordinate edits to literal relative paths within one team. Reservations expire after 30 minutes by default. Renew before expiry. Other teams and ordinary filesystem operations remain independent. |
+
+Paths such as `/root/backend` identify peers for native messaging. Participants supply those labels themselves. Dashboard thread UUIDs identify observed sessions and agents separately. The live Tasks view uses the latest run per conversation. It omits team IDs and decisions. Treat assignment text as data. A new run leaves prior records on disk, and a static snapshot excludes coordination data.
+
 ## Metadata boundary
 
 The [collector](../dashboard/plugin/collector.py) is an adapter for the local Codex storage layout observed during development. It expects `state_5.sqlite`, optional `thread_history_1.sqlite`, and local session records under `CODEX_HOME` or the user's `.codex` directory. These are version-dependent implementation details. Other versions, remote sessions and incomplete histories may lack data. Missing history marks the view partial. The plugin never modifies these sources or substitutes sample records on failure.
@@ -24,12 +38,18 @@ The [collector](../dashboard/plugin/collector.py) is an adapter for the local Co
 | View | Evidence and limits |
 | --- | --- |
 | Team | Explicit spawn edges identify parents. Coordinator labels the main thread by convention when no role is recorded. Missing roles on other agents use a generic label. Unknown relationships in the view are shown separately. |
-| Messages | Completed assignment, send and follow-up records with same-team sender and receiver IDs. A lifecycle event alone cannot establish message direction or delivery. Message text, user prompts, tool arguments and tool output are omitted. |
+| Messages | Completed assignment, send and follow-up records with same-team sender and receiver IDs. The separate count of undirected interaction markers cannot establish direction or delivery. Never add the two counts to estimate messages. Message text, user prompts, tool arguments and tool output are omitted. |
 | Usage | The most recent complete token count found in the last 8 MiB of a matching rollout. Input plus output counts each category once. This is cumulative usage, not billing. The context percentage is an estimate from the last request. |
 | Activity | Observed thread creation, turn boundaries, tool events, compaction and collaboration markers. A completed turn cannot establish the end of a session or acceptance of an agent's work. |
 | Library | Read-only validation against the [shared renderer](../dashboard/plugin/agent_format.py). The plugin reads profile data as files and never executes the target project's code. Profile bodies require local snapshot opt-in. |
 
 ## Interface
+
+In both inline and panel views, the header combines view selection, a searchable session title and refresh controls in one row. The status button shows the most recent capture time. Polling pauses for hidden views and active pickers. The bridge allows one outstanding request and retries stale readings automatically.
+
+Team uses the latest turn in each thread, ordered by rollout position and reconciled with its direct parent's lifecycle events. Only an explicit in-progress turn with no end time gets the green **Working** tag. A closed spawn edge takes precedence. **Completed** means that the last turn ended normally. It does not imply acceptance of the work. **Interrupted**, **Failed** and **Closed** are distinct inactive states. A new in-progress turn on an open thread makes its agent visible again. **Unknown** covers missing or inconclusive data and stays visible. All statuses describe the last reading. A stale panel or a static snapshot can differ from current activity.
+
+**Show inactive** is off by default. The Team count covers all members. The active and inactive counts exclude the main thread. Filtering hides inactive branches and retains a compact reference to each inactive supervisor above a visible child. The toggle affects both layouts and leaves other views intact. On large trees the initial scale stops at 60% and the viewport supports horizontal scrolling. Select **Fit** to see the whole tree.
 
 Orbit uses the subagent thread UUID to select the desktop identicon. The [local adapter](../dashboard/plugin/avatars.py) matches the 28 dark icons observed in desktop build 26.1218.102019 by content digest. It reads only the resource index and matching SVGs from the installed application's `webview.asar`. It never executes desktop code. A future palette or mapping change may require an adapter update. Different threads can share a slot, so identity and filtering always use the thread ID.
 

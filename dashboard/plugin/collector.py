@@ -13,6 +13,8 @@ TOOLS = ("commandExecution", "mcpToolCall", "webSearch", "imageView", "fileChang
 INTERACTIONS = {"spawnAgent": "Assignment", "sendMessage": "Message",
                 "sendInput": "Input", "followupTask": "Follow-up"}
 LIFECYCLE = {"interacted": "interact", "completed": "finished", "interrupted": "cancel"}
+TURN_STATES = {"inProgress": "working", "completed": "completed",
+               "interrupted": "interrupted", "failed": "failed"}
 
 
 def read_only(path):
@@ -89,16 +91,51 @@ def latest_usage(path):
     return None, None
 
 
-def read_events(history, agent, members, events, messages):
+def resolve_status(turn, lifecycle):
+    """Reconcile the child's latest turn with its parent's latest lifecycle marker."""
+    if turn is None:
+        return lifecycle[1] if lifecycle and lifecycle[1] in ("completed", "interrupted") else "unknown"
+    status = TURN_STATES.get(turn["status"], "unknown")
+    end = turn["completed_at"]
+    if status == "working" and end is not None:
+        status = "unknown"
+    if not lifecycle:
+        return status
+    # Turn times have only second precision. A fractional timestamp on a
+    # matching parent event doesn't make it a newer turn.
+    at, kind = lifecycle
+    turn_time = end if end is not None else turn["started_at"]
+    if turn_time is not None and at // 1000 < turn_time:
+        return status
+    if kind == "started":
+        # A start without a corresponding turn cannot prove active work.
+        return "working" if status == "working" else "unknown"
+    if kind == status:
+        return status
+    if turn_time is None or at // 1000 == turn_time:
+        return "unknown"
+    return kind
+
+
+def read_events(history, agent, members, events, messages, lifecycle, turn_order):
     """Read only typed events. Never select command, prompt, result or transcript columns."""
     key = agent["id"]
-    for row in history.execute(
-            "SELECT started_at, completed_at, status FROM thread_turns WHERE thread_id=?", (key,)):
+    # A finished subagent can remain open for follow-ups. Use the last recorded
+    # turn, including a newly started one, instead of the age of its last tool call.
+    turns = history.execute(f"""
+        SELECT started_at, completed_at, status FROM thread_turns
+        WHERE thread_id=? ORDER BY {turn_order}
+        """, (key,))
+    latest = None
+    undirected = 0
+    for index, row in enumerate(turns):
+        if index == 0:
+            latest = row
         if row["started_at"]:
             events.append((row["started_at"] * 1000, key, "turn"))
         if row["completed_at"]:
-            events.append((row["completed_at"] * 1000, key,
-                           "stop" if row["status"] == "completed" else "cancel"))
+            kind = {"failed": "failure", "interrupted": "cancel"}.get(row["status"], "stop")
+            events.append((row["completed_at"] * 1000, key, kind))
     for row in history.execute("""
         SELECT item_type, COALESCE(completed_at_ms,created_at_ms) AS at
         FROM thread_items WHERE thread_id=? AND item_type IN (%s)
@@ -124,6 +161,16 @@ def read_events(history, agent, members, events, messages):
             target = row["participant"]
             if target in members and row["kind"] in LIFECYCLE:
                 events.append((at, target, LIFECYCLE[row["kind"]]))
+                if row["kind"] == "interacted" and not (row["sender"] and row["recipients"]):
+                    undirected += 1
+            kind = row["kind"]
+            if (target in members and members[target]["parentId"] == key
+                    and kind in ("started", "completed", "interrupted")):
+                previous = lifecycle.get(target)
+                if not previous or at > previous[0]:
+                    lifecycle[target] = (at, kind)
+                elif at == previous[0] and kind != previous[1]:
+                    lifecycle[target] = (at, "unknown")
             continue
         sender = row["sender"]
         if row["status"] != "completed" or sender != key or row["tool"] not in INTERACTIONS:
@@ -138,6 +185,7 @@ def read_events(history, agent, members, events, messages):
             if isinstance(target, str) and target in members and target != sender:
                 messages.append({"at": at, "from": sender, "to": target, "kind": INTERACTIONS[row["tool"]]})
                 events.append((at, sender, "message"))
+    return latest, undirected
 
 
 FIELDS = """id, cwd, name, agent_role, agent_nickname, model, reasoning_effort,
@@ -171,11 +219,11 @@ class Collector:
         except OSError:
             return None, None
 
-    def session(self, state, history, row, project):
-        queue = [(row, None)]
+    def session(self, state, history, row, project, fields, edge_status, turn_order):
+        queue = [(row, None, False)]
         members = {}
         events, messages = [], []
-        for item, parent in queue:
+        for item, parent, closed in queue:
             key = thread_id(item["id"])
             if not key or key in members:
                 continue
@@ -188,21 +236,32 @@ class Collector:
                 label += " · " + key[-6:]
             usage, context = self.readings(item)
             members[key] = {"id": key, "parentId": parent, "name": label,
+                            "status": "closed" if closed else "unknown",
                             "model": item["model"], "effort": item["reasoning_effort"],
                             "usage": usage, "context": context}
+            if item["agent_path"]:
+                members[key]["agentPath"] = item["agent_path"]
             events.append((item["created_at_ms"], key, "open" if parent is None else "join"))
             children = state.execute(f"""
-                SELECT {FIELDS} FROM threads WHERE thread_source='subagent' AND id IN
-                  (SELECT child_thread_id FROM thread_spawn_edges WHERE parent_thread_id=?)
+                SELECT {fields}, {edge_status} AS edge_status FROM threads
+                JOIN thread_spawn_edges AS edge ON edge.child_thread_id=threads.id
+                WHERE thread_source='subagent' AND edge.parent_thread_id=?
                 ORDER BY created_at_ms, id
                 """, (key,))
-            queue.extend((child, key) for child in children)
+            queue.extend((child, key, child["edge_status"] == "closed") for child in children)
+        undirected = 0
         if history is not None:
-            for agent in members.values():
-                read_events(history, agent, members, events, messages)
+            lifecycle, turns = {}, {}
+            for key, agent in members.items():
+                turns[key], count = read_events(history, agent, members, events, messages, lifecycle, turn_order)
+                undirected += count
+            for key, agent in members.items():
+                if agent["status"] != "closed":
+                    agent["status"] = resolve_status(turns[key], lifecycle.get(key))
         events.sort(key=lambda e: e[0], reverse=True)
         return {"id": row["id"], "project": project, "title": row["name"] or "Session " + row["id"][-8:],
-                "agents": list(members.values()), "log": events, "messages": messages}
+                "agents": list(members.values()), "log": events, "messages": messages,
+                "undirectedInteractions": undirected}
 
     def collect(self):
         projects, sessions = [], []
@@ -212,6 +271,13 @@ class Collector:
             history = None
         try:
             with closing(read_only(self.home / "state_5.sqlite")) as state:
+                # Some earlier indexes omit native paths, edge status or rollout ordering.
+                thread_cols = {r["name"] for r in state.execute("PRAGMA table_info(threads)")}
+                fields = FIELDS + (", threads.agent_path" if "agent_path" in thread_cols else ", NULL AS agent_path")
+                edge_cols = {r["name"] for r in state.execute("PRAGMA table_info(thread_spawn_edges)")}
+                edge_status = "edge.status" if "status" in edge_cols else "NULL"
+                turn_cols = {r["name"] for r in history.execute("PRAGMA table_info(thread_turns)")} if history else set()
+                turn_order = "rollout_ordinal DESC" if "rollout_ordinal" in turn_cols else "started_at DESC, rowid DESC"
                 seen = set()
                 for root in self.roots:
                     key = project_key(root)
@@ -220,7 +286,7 @@ class Collector:
                     alias = str(self.aliases[root])
                     alternate = alias + os.sep
                     rows = state.execute(f"""
-                        SELECT {FIELDS} FROM threads
+                        SELECT {fields} FROM threads
                         WHERE archived=0 AND thread_source='user'
                           AND (cwd=? OR substr(cwd,1,?)=? OR cwd=? OR substr(cwd,1,?)=?)
                         ORDER BY (id=?) DESC, updated_at_ms DESC LIMIT 100
@@ -236,7 +302,7 @@ class Collector:
                         if nearest != root and (nearest / ".git").exists():
                             continue
                         seen.add(raw)
-                        sessions.append(self.session(state, history, row, key))
+                        sessions.append(self.session(state, history, row, key, fields, edge_status, turn_order))
         finally:
             if history is not None:
                 history.close()

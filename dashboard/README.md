@@ -1,8 +1,8 @@
 # Orbit for Codex
 
-Orbit is a local [Codex plugin](plugin/.codex-plugin/plugin.json) for inspecting the current project's agent teams. Codex starts the tool over standard input and output. Orbit requires Python 3.11+ on PATH as `python3` and uses only the standard library. It opens no listening port and needs no Docker container, account, API key, global hook or background collector.
+Orbit is a local [Codex plugin](plugin/.codex-plugin/plugin.json) with a read-only dashboard, an explicit Coordinator skill and shared task tools. Codex starts one MCP server entry point over standard input and output. Orbit requires Python 3.11+ on PATH as `python3` and uses only the standard library. It opens no listening port and needs no Docker container, account, API key, global hook or background collector.
 
-## Install separately
+## Install Orbit
 
 The [repository marketplace](../.agents/plugins/marketplace.json) exposes `orbit@personal-agents`. To install it deliberately, run the following from the repository root.
 
@@ -14,19 +14,30 @@ codex plugin list --marketplace personal-agents --json
 
 After installation, start a fresh Codex conversation. Invoke the **Orbit** skill with “Show the team dashboard for this conversation.” Codex can also use `orbit_get_dashboard` directly with the absolute workspace directory and an optional thread UUID. Use `codex plugin remove orbit@personal-agents` to remove the plugin. [OpenAI plugin packaging guide](https://developers.openai.com/plugins/build/plugins)
 
+## Coordinate a task
+
+Select **Coordinator** under Orbit in the skill picker. For example, send `$orbit:coordinator Fix the export bug and verify the result locally.` The main chat coordinates this task and its direct follow-ups. Asking to stop coordination returns to ordinary work. Opening the dashboard never starts a team.
+
+The [skill](plugin/skills/coordinator/SKILL.md) includes both role instructions. No separate profile installation or global `AGENTS.md` change is required. A standalone `$coordinator` installed before Orbit 0.5 remains separate. Choose the qualified Orbit entry for shared tracking. Remove any earlier always-on guidance if you want manual activation only.
+
+Codex carries direct messages. Orbit records brief assignments, dependencies, decisions and advisory file reservations under `$CODEX_HOME/orbit/teamwork.db` (normally `~/.codex/orbit/teamwork.db`). Records persist beyond the plugin cache. Only share information suitable for every participant in the team. The local database assumes one trusted operating-system account. Never include private conversations or credentials.
+
 ## Views
 
 - **Open manually** from the side panel's new tab menu. Look for **Orbit** under **Open → …** on desktop clients with [thread entrypoints](https://developers.openai.com/plugins/build/extensions). The host decides whether to show the entry or offer pinning. If the conversation cannot be mapped to a local project, enter its absolute directory and choose a session.
+- **Switch sessions** from the title in the single-row header. Search by title, project or ID, use the arrow keys to move and Enter to select. The menu also provides project navigation and a copy button for the current session ID. Font and motion preferences follow the system.
 - **Team** shows the reporting tree for one session. Select **List** or **Tree** beside the tabs. The default changes at 900 CSS pixels. Zoom with **−** and **+**, select the percentage for 100%, or choose **Fit**. Expand a node to inspect usage and jump to its communication events.
+- **Show inactive** reveals completed, interrupted, failed and closed subagents. It starts off and keeps its setting while the panel is open, including during refreshes. The active count excludes the main thread. A compact parent preserves the path to a visible agent. Unknown statuses stay visible. Messages, usage totals and timeline history always cover the entire team.
 - **Subagent icons** match the dark Codex desktop palette when compatible resources are installed locally. The same thread keeps its icon across Team, Messages, Usage and Activity. The main thread retains its role marker. Without matching resources the original generic icons remain available.
-- **Messages** filters observed directed exchanges by one participant or a pair. The plugin omits bodies. An interaction without recorded direction appears only in the timeline.
+- **Messages** filters observed directed exchanges by one participant or a pair. Orbit counts interaction markers that lack direction separately. They cannot establish who sent a message or whether it arrived. The plugin omits message bodies.
+- **Tasks** shows the latest linked team's assignments in the selected live session. Compare an owner with the native agent path in Team when the Codex index provides it. A detached team can still share records by team ID. Static exports omit those records.
 - **Usage** shows cumulative input and output. Cached input and reasoning are subsets. Context displays the percentage and used/available window, for example `50%(500K/1M)`. It uses the last request's token count and the recorded window limit. Missing readings remain unavailable.
 - **All sessions** in Messages or Usage covers the selected project. The separate activity chart below uses its own time range.
 - **Agent library** validates files from the project's `dates/` directory. Set `ORBIT_LIBRARY` to the agents repository root in the launching environment to use that library from another workspace. Normal tool results exclude profile bodies.
 
 ## Presentation
 
-The `orbit_open_panel` tool declares a thread entrypoint. It accepts empty arguments and looks up the host-supplied thread ID. Each conversation gets a separate panel. Visible thread panels request fresh data every ten seconds. A failed refresh keeps the previous data marked stale and pauses polling until a manual retry. Snapshot files remain static.
+The `orbit_open_panel` tool declares a thread entrypoint. It accepts empty arguments and looks up the host-supplied thread ID. Each conversation gets a separate panel. Visible panels and inline components refresh every ten seconds. Updates wait for an open picker or search to close. Failed requests keep the last reading marked stale and retry automatically. Select the status indicator for the version and last capture time. Snapshot files remain static.
 
 On a compatible MCP Apps host, the tool provides an interactive resource. The refresh button calls the same read-only tool again. Codex tool discovery alone does not establish that a particular desktop client renders the component. [OpenAI MCP UI guide](https://developers.openai.com/plugins/build/app-quickstart)
 
@@ -44,7 +55,7 @@ For a purely illustrative demo, open [index.html](index.html). [Demo data](demo.
 
 ```sh
 python3 -B -m unittest discover -s dashboard/tests -v
-node --test dashboard/tests/team.test.cjs
+node --test dashboard/tests/*.test.cjs
 python3 build.py --check
 ```
 

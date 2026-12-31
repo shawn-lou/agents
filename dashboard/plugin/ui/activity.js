@@ -7,6 +7,7 @@ const events = {
   finished: ['Agent turn finished', 'CircleCheck'],
   interact: ['Agent interaction', 'MessagesSquare'],
   cancel: ['Turn interrupted', 'CircleStop'],
+  failure: ['Turn failed', 'CircleStop'],
   message: ['Agent communication', 'MessagesSquare'],
   open: ['Session started', 'MessageSquare'],
   join: ['Agent started', 'GitBranch'],

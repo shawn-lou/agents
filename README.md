@@ -10,7 +10,9 @@ Develop each agent in English as a native Codex TOML file. Use that file directl
 
 ## Use the existing agents
 
-Follow the [Codex project setup](dates/codex/README.md#use-the-coordinator-in-a-project) to use [Coordinator](dates/codex/coordinator.toml) in the main chat and delegate whole outcomes to [Leader](dates/codex/leader.toml). Workers use the built-in general-purpose agent.
+For on-demand use, install [Orbit](dashboard/README.md) from this repository's marketplace. One plugin provides the dashboard, the explicit Coordinator skill, both role instructions and local task coordination. Opening the dashboard leaves ordinary chats alone.
+
+The [native project setup](dates/codex/README.md#use-the-coordinator-in-a-project) is an alternative for projects that deliberately enable coordination by default. Workers use the built-in general-purpose agent.
 
 ## Create an agent
 
@@ -29,4 +31,4 @@ The converter copies `name` and `description` into YAML frontmatter and uses `de
 
 The Codex template selects GPT-6.3 Astra. Claude Code output selects Claude Opus 5.6. Antigravity output enables both primary and delegated use and inherits the host model. Select Gemini Neon in Antigravity for the intended v1 setup. Review any warnings about Codex-only settings, especially tool restrictions, before using a converted agent.
 
-The optional [Orbit plugin](dashboard/README.md) shows local Codex teams, communication events and usage. See the [agent architecture](docs/agent-architecture.md) and [dashboard design](docs/codex-dashboard.md) for the workflow and data boundaries.
+The build also packages the two role files under the [Coordinator skill](dashboard/plugin/skills/coordinator/). Edit their native sources in `dates/codex/`. See the [agent architecture](docs/agent-architecture.md) and [dashboard design](docs/codex-dashboard.md) for the workflow and data boundaries.

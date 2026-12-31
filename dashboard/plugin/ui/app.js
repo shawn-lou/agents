@@ -7,20 +7,15 @@ const live = embedded || root.dataset.source === 'snapshot';
 const source = {status: 'Connecting', observed: null, scope: null, focus: null};
 let threadPanel = false;
 let frameRoute = '';
-function platformFromUrl() {
-  const os = new URLSearchParams(location.search).get('os');
-  return ['mac', 'win'].includes(os) ? os : 'auto';
-}
-const prefersLess = matchMedia('(prefers-reduced-motion: reduce)');
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const state = {
-  platform: platformFromUrl(), reduce: false, wideChart: false, range: 1440, metric: 0,
+  wideChart: false, range: 1440, metric: 0,
   filter: '', actor: '', shown: 12, format: 'codex',
 };
 const navigation = [
   ['', 'LayoutGrid', 'Overview'], ['projects', 'Folders', 'Projects'],
   ['sessions', 'MessagesSquare', 'Sessions'], ['library', 'Library', 'Agent library'],
 ];
-const platforms = {auto: 'Auto', win: 'Windows', mac: 'macOS'};
 const formats = {codex: 'Codex', antigravity: 'Antigravity', 'claude-code': 'Claude Code'};
 const fallback = ['coordinator', 'leader'].map((name, index) => ({
   name, description: index ? 'Own a delegated outcome and verify the work.' : 'Coordinate project requests and bring the team’s work together.',
@@ -29,23 +24,11 @@ let library = {records: live ? [] : fallback, unexpected: [],
   note: live ? 'Waiting for the Orbit plugin.' : 'Sample profiles with unchecked file status.'};
 const html = value => String(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const titleCase = name => html(name[0]?.toUpperCase() + name.slice(1));
-const system = () => state.platform === 'auto' ? (/Mac|iPhone|iPad/.test(navigator.platform) ? 'mac' : 'win') : state.platform;
-const path = project => project.path || (system() === 'mac' ? '~/Projects/' : 'F:\\Project\\') + project.key;
-const reduce = () => state.reduce || prefersLess.matches;
-function syncMotion() {
-  root.classList.toggle('reduce', state.reduce);
-  const toggle = $('#popover .motion');
-  if (toggle) {
-    toggle.disabled = prefersLess.matches;
-    toggle.setAttribute('aria-checked', reduce());
-  }
-}
-prefersLess.addEventListener('change', syncMotion);
+const path = project => project.path || (isMac ? '~/Projects/' : 'F:\\Project\\') + project.key;
 const route = () => embedded ? frameRoute : location.hash.slice(1).replace(/^\//, '');
 function url(page) {
   if (embedded) return '#/' + page;
-  const search = state.platform === 'auto' ? '' : '?os=' + state.platform;
-  return location.pathname + search + '#/' + page;
+  return location.pathname + '#/' + page;
 }
 const currentProject = () => projects.find(p => route() === 'project/' + p.key);
 const currentSession = () => sessions.find(s => route() === 'session/' + s.id);
@@ -58,33 +41,47 @@ function currentView() {
   return navigation.find(([page]) => page === active);
 }
 
+function sessionHeading() {
+  if (route() && !currentProject() && !currentSession()) return '';
+  const {choices, selected, project} = teamScope();
+  const title = board.all ? 'All sessions' : selected?.title || (choices.length ? 'Select session' : project?.name);
+  if (!title) return '';
+  if (!choices.length) return `<b class="headline">${html(title)}</b>`;
+  return `<button class="choose-team" data-menu="session" aria-controls="popover" aria-expanded="false"
+      aria-label="Select session, ${html(title)}" title="${html(title)}">
+    <b>${html(title)}</b>${icon('ChevronDown', 15)}</button>`;
+}
+
 function renderShell() {
-  root.dataset.os = system();
   const view = currentView();
+  const profile = currentProfile();
+  const scope = profile ? `<b class="headline">${titleCase(profile.name)}</b>` : sessionHeading();
+  const time = source.observed ? new Date(source.observed).toTimeString().slice(0,8) : '';
+  const status = live ? source.status : 'Sample data';
+  const hint = embedded && time ? status+' · Last updated '+time : status;
   const sample = view && view[0] !== 'library' ?
-    `<button class="sample" data-menu="snapshot" aria-expanded="false">${live ? source.status : 'Sample data'}</button>` : '';
-  const shortcut = system() === 'mac' ? '⌘K' : 'Ctrl+K';
-  $('#shell').innerHTML = `
-    <button class="view-picker" data-menu="views" aria-expanded="false" title="Switch view">
-      ${view?.[2] || 'Dashboard'}${icon('ChevronDown', 15)}
+    `<button class="sample" data-menu="snapshot" data-status="${html(status)}" title="${html(hint)}" aria-label="${html(hint)}" aria-expanded="false">
+      <span>${html(status)}</span>${embedded && time ? `<time>${time}</time>` : ''}
+    </button>` : '';
+  const shortcut = isMac ? '⌘K' : 'Ctrl+K';
+  const header = $('#shell');
+  header.classList.toggle('scoped', Boolean(scope));
+  header.innerHTML = `
+    <button class="view-picker" data-menu="views" aria-expanded="false" aria-label="${view?.[2] || 'Dashboard'}" title="Switch view">
+      ${icon(view?.[1] || 'LayoutGrid', 17)}<span>${view?.[2] || 'Dashboard'}</span>${icon('ChevronDown', 14)}
     </button>
-    ${sample}
-    ${embedded ? `<button class="square" data-action="refresh" title="Refresh from Codex" aria-label="Refresh from Codex">${icon('Refresh',16)}</button>` : ''}
-    <button data-action="search" class="square" aria-label="Search projects, sessions and agents" title="Search (${shortcut})" aria-haspopup="dialog">
-      ${icon('Search', 17)}
-    </button>
-    <button data-menu="settings" class="square" aria-expanded="false" aria-label="Display settings" title="Display settings">
-      ${icon('Settings', 17)}
-    </button>`;
+    ${scope}
+    <div class="shell-actions">${sample}
+      ${embedded ? `<button class="square" data-action="refresh" title="Refresh from Codex" aria-label="Refresh from Codex">${icon('Refresh',16)}</button>` : ''}
+      <button data-action="search" class="square" aria-label="Search projects, sessions and agents" title="Search (${shortcut})" aria-haspopup="dialog">
+        ${icon('Search', 17)}
+      </button>
+    </div>`;
 }
 
 function picker(label, symbol, menu) {
   return `<button class="picker" data-menu="${menu}" aria-expanded="false">
     ${icon(symbol, 15)}<span>${label}</span>${icon('ChevronDown', 14)}</button>`;
-}
-
-function crumb(label, page) {
-  return `<a href="${url(page)}">${label}</a>${icon('ChevronRight', 13)}`;
 }
 
 const timeFilter = () => picker(ranges[state.range], 'CalendarDays', 'range');
@@ -162,8 +159,7 @@ function eventFeed(list, limit = 8) {
 
 function projectPage(p) {
   const list = projectSessions(p);
-  return `<div class="crumbs">${crumb('Overview','')}${crumb('Projects','projects')}${html(path(p))}</div>
-    <h1 class="sr">${html(p.name)}</h1>` + teamBoard() +
+  return `<h1 class="sr">${html(p.name)}</h1>` + teamBoard() +
     '<h2 class="activity-heading">Project activity</h2>' + filters(p) + activityChart(list) +
     sessionPanel(list,'Project sessions') + eventFeed(list);
 }
@@ -180,9 +176,7 @@ function sessionPage(s) {
       <span class="info"><b>${agentIcon(e.agent)}${html(e.agent.name)}</b>${eventLabel(e.type)}</span>
       <span class="info"><time>${clock(e.age, true)}</time><small>${day(e.age)}</small></span>
     </div>`).join('');
-  return `<div class="crumbs">${crumb('Overview', '')}${crumb(html(s.project.name), 'project/' + s.project.key)}${shortId(s.id)}</div>
-    <div class="detail-head"><h1>${html(s.title)}</h1>
-      <button class="square" data-action="link" aria-label="Copy session ID" title="Copy session ID">${icon('Copy')}</button></div>
+  return `<h1 class="sr">${html(s.title)}</h1>
     ${teamBoard()}
     <section class="timeline"><div class="section-head"><h2>Activity timeline</h2>
       ${state.actor ? '<button class="view-link" data-actor="">Clear filter '+icon('X', 14)+'</button>' : '<small>'+log.length+' events</small>'}</div>
@@ -217,8 +211,7 @@ function profilePage(profile) {
   const format = state.format;
   const file = files?.[format];
   const path = `dates/${format}/${name}.${format === 'codex' ? 'toml' : 'md'}`;
-  return `<div class="crumbs">${crumb('Agent library', 'library')}${html(name)}.toml</div>
-    <h1>${titleCase(name)}</h1><p>${html(description)}</p>
+  return `<h1 class="sr">${titleCase(name)}</h1><p>${html(description)}</p>
     <button class="view-link request" data-action="request">${icon('Copy',15)} Copy revision request</button>
     <section class="profile-view">
       <div class="format-list">${Object.entries(formats).map(([key, label]) =>
@@ -273,6 +266,7 @@ function navigate() {
 }
 
 function menuContent(kind) {
+  if (kind === 'session') return sessionMenu();
   if (kind === 'views') {
     const view = currentView();
     return `<nav aria-label="Dashboard views">${navigation.map(([page, glyph, label]) =>
@@ -287,20 +281,53 @@ function menuContent(kind) {
       projects.map(p => choice(p.key,html(p.name),selected === p.key,icon('Folder'))).join('');
   }
   if (kind === 'range') return Object.entries(ranges).map(([mins,label]) => choice(mins,label,state.range === +mins)).join('');
-  if (kind === 'snapshot' && live) return `<h3>Local Codex · ${source.status}</h3>
+  if (kind === 'snapshot' && live) return `<h3>Orbit ${html(root.dataset.version)} · ${source.status}</h3>
     <p>${source.observed ? 'Collected ' + new Date(source.observed).toLocaleString() : 'No snapshot received.'}</p>
-    <p>${source.status === 'Stale' ? 'Refresh failed. Showing the previous snapshot.' :
+    <p>${source.status === 'Stale' ? 'Showing the last successful reading. Retrying automatically.' :
       source.status === 'Partial' ? 'Activity history is unavailable.' :
-      threadPanel ? 'Checks every 10 seconds while visible.' :
-      embedded ? 'Refresh to read the current project again.' : 'Run Orbit again for a new snapshot.'}</p>
+      embedded ? 'Checks every 10 seconds while visible.' : 'Run Orbit again for a new snapshot.'}</p>
     <p>Coordinator labels the main thread by convention. Context is estimated from the last request. Message bodies stay private.</p>`;
   if (kind === 'snapshot') return `<h3>Demo snapshot</h3><p>Dec 30, 2026 · 18:00</p>
     <p>Teams, models, effort, context, token counts, messages and activity are illustrative. No Codex conversations are connected.</p>`;
-  return `<h3>Desktop preview</h3>
-    <div class="platforms">${Object.entries(platforms).map(([key, label]) =>
-      `<button data-os="${key}" aria-pressed="${key === state.platform}">${label}</button>`).join('')}</div>
-    <button class="motion" data-action="motion" role="switch" aria-checked="${reduce()}" ${prefersLess.matches ? 'disabled' : ''}>
-      Reduce motion<i></i></button>`;
+  return '';
+}
+
+function sessionMenu() {
+  const {direct, project, selected} = teamScope();
+  const folder = project || selected?.project;
+  const rootLink = folder ? `<a class="folder-link" href="${url('project/'+folder.key)}" title="${html(path(folder))}">
+    ${icon('Folder', 14)}<span>${html(folder.name)}</span></a>` : '';
+  const open = selected && !direct && !board.all ?
+    `<a class="view-link" href="${url('session/'+selected.id)}">Open session ${icon('ChevronRight', 13)}</a>` : '';
+  const copyId = selected && !board.all ?
+    `<button data-action="link" aria-label="Copy session ID" title="Copy ${selected.id}">${shortId(selected.id)}${icon('Copy', 13)}</button>` : '';
+  return `<div class="session-context">${rootLink}${copyId}${open}</div>
+    <div class="query">${icon('Search',16)}
+      <input type="search" aria-label="Search sessions" placeholder="Search sessions or IDs" autocomplete="off">
+    </div><div class="session-options" role="group" aria-label="Sessions"></div>`;
+}
+
+function bindSessionMenu(pop) {
+  const {choices, direct, selected} = teamScope();
+  const input = pop.querySelector('input');
+  const results = pop.querySelector('.session-options');
+  const current = board.all ? '*' : selected?.id;
+  function update() {
+    results.innerHTML = sessionRows(choices, input.value, current, !direct && allowsAllSessions(board.tab));
+    results.scrollTop = 0;
+  }
+  input.oninput = update;
+  input.onkeydown = e => {
+    if (e.isComposing) return;
+    if (e.key === 'Enter' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
+      const item = results.querySelector(e.key === 'ArrowUp' ? 'button:last-child' : 'button');
+      if (e.key === 'Enter') item?.click();
+      else item?.focus();
+    }
+  };
+  update();
 }
 
 function closeMenu(returnFocus = false) {
@@ -318,20 +345,30 @@ function openMenu(anchor, keyboard = false) {
   const pop = $('#popover');
   pop.dataset.kind = anchor.dataset.menu;
   pop.innerHTML = menuContent(anchor.dataset.menu);
+  if (pop.dataset.kind === 'session') bindSessionMenu(pop);
   anchor.setAttribute('aria-expanded','true');
   pop.hidden = false;
   menuScrollY = window.scrollY;
   const box = anchor.getBoundingClientRect();
   const above = box.bottom + pop.offsetHeight + 16 > innerHeight && box.top > pop.offsetHeight;
-  const left = ['views','project'].includes(pop.dataset.kind) ? box.left : box.right - pop.offsetWidth;
+  const left = ['views','project','session'].includes(pop.dataset.kind) ? box.left : box.right - pop.offsetWidth;
   pop.style.left = Math.max(10,Math.min(innerWidth - pop.offsetWidth - 10,left))+'px';
   pop.style.top = Math.max(8, Math.min(innerHeight - pop.offsetHeight - 8, above ? box.top - pop.offsetHeight - 8 : box.bottom + 8))+'px';
-  if (keyboard) pop.querySelector('button, a')?.focus({preventScroll:true});
+  if (pop.dataset.kind === 'session') pop.querySelector('input').focus({preventScroll:true});
+  else if (keyboard) pop.querySelector('button, a')?.focus({preventScroll:true});
 }
 
 function choose(option) {
   const kind = $('#popover').dataset.kind;
   closeMenu(true);
+  if (kind === 'session') {
+    if (currentSession()) {
+      if (option !== currentSession().id) go('session/'+option);
+      return;
+    }
+    selectSession(option);
+    renderShell();
+  }
   if (kind === 'project') {
     if (route() === 'sessions') state.filter = option;
     else return go(option ? 'project/'+option : '');
@@ -403,33 +440,27 @@ function go(page) {
 }
 
 function act(button) {
-  const {action, option, menu, os, metric, actor, format} = button.dataset;
+  const {action, option, menu, metric, actor, format} = button.dataset;
   if (menu) return openMenu(button, button.matches(':focus-visible'));
   if (button.dataset.layout || button.dataset.zoom) return layoutTeam(button);
   if (button.dataset.board || button.dataset.boardSelect) return updateBoard(button);
+  if (action === 'inactive') {
+    teamPreferences.showInactive = !teamPreferences.showInactive;
+    refreshPage();
+    return layoutTeam();
+  }
   if (option !== undefined) return choose(option);
   if (action === 'refresh') return requestRefresh();
   if (action === 'search') return openSearch();
   if (action === 'close') return $('#dialog').close();
   if (action === 'source') return copy(currentProfile().files[state.format].text);
-  if (action === 'link') return copy(currentSession().id);
+  if (action === 'link') {
+    closeMenu(true);
+    return copy(teamScope().selected.id);
+  }
   if (action === 'request') return copy(currentProfile() ?
     `Revise the ${currentProfile().name} profile to [describe the change]. Update the Codex source, rebuild both adaptations, and check them. Leave installation separate.` :
     'Create a profile for [role] to [goal]. Include [preferences and limits]. Build and check both adaptations without installing it.');
-  if (action === 'motion') {
-    state.reduce = !state.reduce;
-    syncMotion();
-    return;
-  }
-  if (os) {
-    state.platform = os;
-    if (!embedded) history.replaceState(null, '', url(route()));
-    closeMenu();
-    renderShell();
-    renderPage();
-    openMenu($('[data-menu="settings"]'));
-    return $('#popover [aria-pressed="true"]').focus({preventScroll:true});
-  }
   if (action === 'more') state.shown += 16;
   if (action === 'expand') state.wideChart = !state.wideChart;
   if (actor !== undefined) { state.actor = actor === state.actor ? '' : actor; state.shown = 12; }
@@ -472,9 +503,10 @@ document.addEventListener('keydown', e => {
     e.preventDefault();
     if (!$('#dialog').open) openSearch();
   }
+  if (e.isComposing) return;
   if (e.key === 'Escape') closeMenu(true);
   if (!$('#popover').hidden && ['ArrowDown', 'ArrowUp'].includes(e.key)) {
-    const options = [...$('#popover').querySelectorAll('button:enabled, a')];
+    const options = [...$('#popover').querySelectorAll('input,button:enabled,a')];
     if (options.length) {
       e.preventDefault();
       const i = options.indexOf(document.activeElement);
@@ -495,10 +527,7 @@ window.addEventListener('resize', () => {
 window.addEventListener('scroll', () => {
   if (window.scrollY !== menuScrollY && $('#main [aria-expanded="true"]')) closeMenu();
 });
-window.addEventListener('popstate', () => {
-  state.platform = platformFromUrl();
-  navigate();
-});
+window.addEventListener('popstate', navigate);
 
 function refreshPage() {
   const open = [...document.querySelectorAll('.node[open]')].map(n => n.dataset.id);
@@ -525,7 +554,7 @@ function loadDashboard(data, scope) {
   source.focus = data.focus;
   source.observed = data.observed;
   source.scope = scope;
-  source.status = data.partial ? 'Partial' : embedded ? 'Local' : 'Snapshot';
+  source.status = data.partial ? 'Partial' : embedded ? 'Live' : 'Snapshot';
   library = data.library;
   renderShell();
   refreshPage();
@@ -552,66 +581,109 @@ function chooseProject(note) {
 function unavailable() {
   if (threadPanel && !source.observed) return chooseProject('Unable to read this project. Check the directory and local Codex index.');
   source.status = source.observed ? 'Stale' : 'Offline';
-  renderShell();
+  if (!source.observed || !interacting()) renderShell();
   if (!source.observed) renderPage();
 }
 
 // MCP Apps communicates with the embedding host. A snapshot has no bridge.
 let requestId = 0;
 let pending;
+const refreshMs = 10000;
+let refreshTimer;
+let inView = true;
+
+function interacting() {
+  return $('#dialog').open || !$('#popover').hidden || $('.plot:focus-visible') ||
+    document.activeElement?.matches(':is(input, textarea, select:open)');
+}
+
+function scheduleRefresh(delay = refreshMs) {
+  clearTimeout(refreshTimer);
+  if (!embedded || !source.observed || !source.scope || pending || document.hidden || !inView) return;
+  refreshTimer = setTimeout(() => {
+    if (document.hidden || !inView) return;
+    if (interacting()) return scheduleRefresh(1000);
+    requestRefresh();
+  }, delay);
+}
+
+function visibilityChanged() {
+  const age = Math.max(0, Date.now() - source.observed);
+  scheduleRefresh(Math.max(0, refreshMs - age));
+}
+
+function finishRequest() {
+  clearTimeout(pending.timer);
+  pending = null;
+  const button = $('[data-action="refresh"]');
+  if (button) button.disabled = false;
+}
+
 function request(method, params) {
   if (pending) return;
   const id = ++requestId;
   pending = {id, method, timer: setTimeout(() => {
-    pending = null;
+    finishRequest();
     unavailable();
+    scheduleRefresh();
   }, 15000)};
   window.parent.postMessage({jsonrpc: '2.0', id, method, params}, '*');
 }
 
 function requestRefresh() {
   if (!embedded || !source.scope || pending) return;
+  clearTimeout(refreshTimer);
   $('[data-action="refresh"]').disabled = true;
   request('tools/call', {name: 'orbit_get_dashboard', arguments: source.scope});
 }
 
 function startBridge() {
+  document.addEventListener('visibilitychange', visibilityChanged);
+  if ('IntersectionObserver' in window) {
+    // An inline widget can scroll off-screen while the conversation stays visible.
+    const observer = new IntersectionObserver(entries => {
+      inView = entries[entries.length - 1].isIntersecting;
+      visibilityChanged();
+    });
+    observer.observe(root);
+  }
   window.addEventListener('message', event => {
     const rpc = event.data;
     if (event.source !== window.parent || rpc?.jsonrpc !== '2.0') return;
-    let result;
+    let result, scope;
     if (rpc.method === 'ui/notifications/tool-result') {
+      if (pending?.method === 'tools/call') finishRequest();
       result = rpc.params;
     } else if (pending && rpc.id === pending.id && !rpc.method) {
-      const {method, timer} = pending;
-      clearTimeout(timer);
-      pending = null;
-      if (rpc.error) return unavailable();
+      const {method} = pending;
+      finishRequest();
       if (method === 'ui/initialize') {
+        if (rpc.error) return unavailable();
         window.parent.postMessage({jsonrpc:'2.0', method:'ui/notifications/initialized', params:{}}, '*');
+        if (source.observed) visibilityChanged();
         return;
       }
+      scope = source.scope;
       result = rpc.result;
     } else return;
-    if (result?._meta?.chooseProject) {
-      threadPanel = true;
-      return chooseProject('Codex did not identify a local workspace for this conversation.');
-    }
-    if (!result?._meta?.orbit || result.isError) return unavailable();
-    if (result._meta.panel) threadPanel = true;
     try {
-      loadDashboard(result._meta.orbit, result._meta.scope);
+      // Keep an open picker or search intact if interaction began in flight.
+      if (source.observed && interacting()) return;
+      if (result?._meta?.chooseProject) {
+        threadPanel = true;
+        return chooseProject('Codex did not identify a local workspace for this conversation.');
+      }
+      if (!result?._meta?.orbit || result.isError) return unavailable();
+      if (result._meta.panel) threadPanel = true;
+      loadDashboard(result._meta.orbit, scope || result._meta.scope);
     } catch {
       unavailable();
+    } finally {
+      scheduleRefresh();
     }
   });
   request('ui/initialize', {protocolVersion:'2026-01-26',
     appInfo:{name:'orbit',version:root.dataset.version}, appCapabilities:{}});
-  setInterval(() => {
-    if (!threadPanel || !source.observed || document.hidden || source.status === 'Stale') return;
-    if ($('#dialog').open || !$('#popover').hidden || $('.plot:focus-visible')) return;
-    requestRefresh();
-  }, 10000);
 }
 
 if (root.dataset.source === 'snapshot') {

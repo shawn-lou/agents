@@ -8,9 +8,60 @@ const vm = require('node:vm');
 function loadBoard(icons = {}) {
   const source = ['activity.js', 'demo.js', 'icons.js', 'team.js']
     .map(file => fs.readFileSync(path.join(__dirname, '..', file === 'demo.js' ? '.' : 'plugin/ui', file), 'utf8')).join('\n');
-  return vm.runInNewContext(source + '\n({board, sessions, teamTree, teamLayout, treeScale, messageList, usagePanel, tokens})',
+  return vm.runInNewContext(source + '\n({board, sessions, teamTree, teamVisibility, teamFilter, teamLayout, treeScale, messageList, usagePanel, tokens})',
     {html: String, url: String, document: {getElementById: () => ({textContent: JSON.stringify(icons)})}});
 }
+
+test('inactive filtering keeps the root and the reporting path to an active worker', () => {
+  const {teamTree, teamVisibility} = loadBoard();
+  const agents = [
+    {id:'leaf', name:'Active worker', parentId:'lead', status:'working'},
+    {id:'lead', name:'Past lead', parentId:'root', status:'completed'},
+    {id:'root', name:'Coordinator', parentId:null, status:'completed'},
+    {id:'peer', name:'Old worker', parentId:'lead', status:'failed'},
+  ];
+  const session = {agents, messages:[]};
+  const view = teamVisibility(agents, false);
+  assert.equal(view.working, 1);
+  assert.equal(view.inactive, 2);
+  assert.deepEqual([...view.ancestors], ['lead']);
+  const filtered = teamTree(session, view);
+  assert.match(filtered, /Coordinator[\s\S]*node ancestor[\s\S]*Past lead[\s\S]*Active worker/);
+  assert.doesNotMatch(filtered, /Old worker/);
+  const all = teamTree(session, teamVisibility(agents, true));
+  assert.match(all, /Old worker/);
+  assert.doesNotMatch(all, /node ancestor/);
+  assert.equal((all.match(/<details/g) || []).length, 4);
+});
+
+test('all inactive leaves disappear by default and a resumed worker comes back', () => {
+  const {teamTree, teamVisibility, teamFilter, usagePanel, messageList, sessions} = loadBoard();
+  const session = sessions[0];
+  const children = session.agents.slice(1);
+  children.forEach((a,i) => { a.status = ['completed','interrupted','failed','closed'][i]; });
+  const view = teamVisibility(session.agents);
+  assert.equal(view.visible.size, 1);
+  assert.equal(view.ancestors.size, 0);
+  assert.match(teamFilter(view), /Show inactive \(4\)/);
+  assert.doesNotMatch(teamTree(session), /Worker/);
+  const all = teamTree(session, teamVisibility(session.agents, true));
+  for (const label of ['Completed','Interrupted','Failed','Closed']) assert.ok(all.includes(label));
+  assert.match(usagePanel([session]), /Worker 1/);
+  assert.match(messageList([session]), /Worker 1/);
+  children[1].status = 'working';
+  assert.match(teamTree(session), /Worker 1/);
+});
+
+test('unknown and unrecognised states remain visible without an active tag', () => {
+  const {teamTree, teamVisibility} = loadBoard();
+  const agents = [{id:'root', name:'Main', parentId:null},
+    {id:'worker', parentId:'root', name:'Worker', status:'other'}];
+  const view = teamVisibility(agents);
+  assert.equal(view.working, 0);
+  assert.equal(view.inactive, 0);
+  assert.equal(view.unknown, 1);
+  assert.match(teamTree({agents, messages:[]}), /Worker[\s\S]*Unknown/);
+});
 
 test('the same child icon follows the instance across the tree, messages and usage', () => {
   const {sessions, teamTree, messageList, usagePanel} = loadBoard({0: 'YQ=='});
@@ -34,6 +85,13 @@ test('wide and narrow panels remember separate layout choices', () => {
   teamLayout(1200).view = 'list';
   assert.equal(teamLayout(340).view, 'tree');
   assert.equal(teamLayout(1920).view, 'list');
+});
+
+test('huge trees start at a readable zoom and Fit remains available', () => {
+  const {treeScale, teamLayout} = loadBoard();
+  const mode = teamLayout(580);
+  assert.equal(treeScale(mode, 540, 18000), 60);
+  assert.equal(treeScale(mode, 540, 18000, 'fit'), 3);
 });
 
 test('fit tracks available width and explicit zoom survives resizing until reset', () => {

@@ -30,7 +30,7 @@ class OrbitTests(unittest.TestCase):
         with sqlite3.connect(self.home / "state_5.sqlite") as db:
             db.execute("""CREATE TABLE threads(id, cwd, name, agent_role, agent_nickname, model, reasoning_effort,
                         created_at_ms, updated_at_ms, rollout_path, thread_source, archived, first_user_message)""")
-            db.execute("CREATE TABLE thread_spawn_edges(parent_thread_id,child_thread_id)")
+            db.execute("CREATE TABLE thread_spawn_edges(parent_thread_id,child_thread_id,status DEFAULT 'open')")
             for i, key in enumerate((MAIN, LEAD, WORKER, OTHER)):
                 path = self.home / "sessions" / (key + ".jsonl")
                 usage = {"total_token_usage": {"input_tokens": 110, "cached_input_tokens": 80,
@@ -43,9 +43,10 @@ class OrbitTests(unittest.TestCase):
                            (key, str(self.project if key != OTHER else self.home), '</script><i>untrusted</i>',
                             [None, 'Leader', 'Worker', None][i], None, 'example', 'high', 1000+i, 1200+i,
                             str(path), 'user' if key in (MAIN, OTHER) else 'subagent', 0, 'PRIVATE-PROMPT'))
-            db.executemany("INSERT INTO thread_spawn_edges VALUES (?,?)", [(MAIN, LEAD), (LEAD, WORKER)])
+            db.executemany("INSERT INTO thread_spawn_edges(parent_thread_id,child_thread_id) VALUES (?,?)",
+                           [(MAIN, LEAD), (LEAD, WORKER)])
         with sqlite3.connect(self.home / "thread_history_1.sqlite") as db:
-            db.execute("CREATE TABLE thread_turns(thread_id,started_at,completed_at,status)")
+            db.execute("CREATE TABLE thread_turns(thread_id,started_at,completed_at,status,rollout_ordinal)")
             db.execute("CREATE TABLE thread_items(thread_id,item_type,created_at_ms,completed_at_ms,item_json)")
             for recipient, status in ((WORKER, 'completed'), (OTHER, 'completed'), (WORKER, 'failed')):
                 body = {"tool": "sendMessage", "status": status, "senderThreadId": LEAD,
@@ -56,6 +57,14 @@ class OrbitTests(unittest.TestCase):
     def invoke(self, *args, input=None, check=True):
         return subprocess.run([sys.executable, "-B", str(self.package / "orbit.py"), *args], input=input,
                               cwd=self.project, env=self.env, check=check, text=True, capture_output=True, timeout=10)
+
+    def tool(self, name, arguments, **meta):
+        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                   "params": {"name": name, "arguments": arguments, "_meta": meta}}
+        response = json.loads(self.invoke("--stdio", input=json.dumps(request) + "\n").stdout)
+        self.assertNotIn("error", response)
+        self.assertFalse(response["result"].get("isError"), response)
+        return response["result"]
 
     def call(self, **args):
         requests = [
@@ -83,6 +92,49 @@ class OrbitTests(unittest.TestCase):
         self.assertNotIn("fetch(", ui["contents"][0]["text"])
         self.assertNotIn("developer_instructions", json.dumps(data))
 
+    def test_dashboard_does_not_create_a_team(self):
+        _, tools, _, _, data = self.call()
+        flags = {t["name"]: t["annotations"]["readOnlyHint"] for t in tools["tools"]}
+        self.assertEqual({name for name, readonly in flags.items() if readonly},
+                         {"orbit_get_dashboard", "orbit_open_panel", "orbit_team_read"})
+        self.assertEqual({name for name, readonly in flags.items() if not readonly},
+                         {"orbit_team_start", "orbit_task_set", "orbit_decision_add", "orbit_reserve", "orbit_release"})
+        self.assertEqual(data["_meta"]["orbit"]["sessions"][0]["tasks"], [])
+        self.assertFalse((self.home / "orbit").exists())
+
+    def test_unreadable_task_store_does_not_break_dashboard(self):
+        folder = self.home / "orbit"
+        folder.mkdir()
+        (folder / "teamwork.db").write_bytes(b"invalid database")
+        result = self.call(thread=MAIN)[-1]
+        self.assertTrue(result["structuredContent"]["partial"])
+        self.assertEqual(len(result["structuredContent"]["agents"]), 3)
+        self.assertTrue(result["_meta"]["orbit"]["sessions"][0]["tasksUnavailable"])
+
+    def test_live_tasks_follow_session_and_exclude_private_fields(self):
+        # Each call starts a new process, like agents opening their own stdio transport.
+        self.env["CODEX_THREAD_ID"] = OTHER
+        team = self.tool("orbit_team_start", {}, threadId=MAIN)["structuredContent"]["team"]
+        task = {"team": team, "id": "api", "owner": "/root/backend", "title": "Check export formatting",
+                "scope": "api/export.py", "status": "running"}
+        self.tool("orbit_task_set", task)
+        self.tool("orbit_decision_add", {"team": team, "author": "/root", "text": "PRIVATE-DECISION"})
+        self.tool("orbit_reserve", {"team": team, "owner": task["owner"], "path": "PRIVATE-RESERVATION"})
+        read = self.tool("orbit_team_read", {"team": team})["structuredContent"]
+        self.assertEqual(read["tasks"][0]["title"], task["title"])
+        for result in (self.tool("orbit_open_panel", {}, threadId=MAIN), self.call(thread=MAIN)[-1]):
+            self.assertNotIn("PRIVATE-", json.dumps(result))
+            self.assertNotIn(team, json.dumps(result))
+            self.assertNotIn(task["title"], json.dumps(result["structuredContent"]))
+            summary, = result["_meta"]["orbit"]["sessions"][0]["tasks"]
+            self.assertEqual(summary["title"], task["title"])
+            self.assertEqual(summary["owner"], task["owner"])
+        snapshot = self.home / "tasks.html"
+        self.invoke("--project", str(self.project), "--thread", MAIN, "--snapshot", str(snapshot))
+        self.assertNotIn(task["title"], snapshot.read_text(encoding="utf-8"))
+        self.tool("orbit_team_start", {}, threadId=MAIN)
+        self.assertEqual(self.call(thread=MAIN)[-1]["_meta"]["orbit"]["sessions"][0]["tasks"], [])
+
     def test_manual_thread_entry(self):
         tools = self.call()[1]["tools"]
         panel = next(t for t in tools if t["name"] == "orbit_open_panel")
@@ -90,9 +142,7 @@ class OrbitTests(unittest.TestCase):
         self.assertEqual(panel["inputSchema"]["properties"], {})
         self.env["CODEX_THREAD_ID"] = OTHER
         def open_panel(thread):
-            message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                       "params": {"name": panel["name"], "arguments": {}, "_meta": {"threadId": thread}}}
-            return json.loads(self.invoke("--stdio", input=json.dumps(message) + "\n").stdout)["result"]["_meta"]
+            return self.tool(panel["name"], {}, threadId=thread)["_meta"]
         meta = open_panel(MAIN)
         self.assertTrue(meta["panel"])
         self.assertEqual(meta["scope"]["thread"], MAIN)
@@ -108,10 +158,104 @@ class OrbitTests(unittest.TestCase):
         self.assertEqual([a.get("avatarSlot") for a in session["agents"]], [None, 18, 19])
         self.assertNotIn("data:image", json.dumps(result))
         self.assertEqual(session["messages"], [{"at": 1300, "from": LEAD, "to": WORKER, "kind": "Message"}])
+        self.assertEqual(session["undirectedInteractions"], 0)
+        self.assertTrue(all("agentPath" not in a for a in session["agents"]))
         self.assertEqual(session["agents"][0]["context"], {"used": 30, "limit": 100, "estimate": True})
         self.assertEqual(session["agents"][0]["usage"], {"input": 110, "output": 15, "cached": 80, "reasoning": 5})
         self.assertIsNone(session["agents"][2]["usage"])
         self.assertTrue(all(a["files"]["antigravity"]["status"] == "Current" for a in data["library"]["records"]))
+
+    def test_native_agent_paths_and_undirected_interactions(self):
+        with sqlite3.connect(self.home / "state_5.sqlite") as db:
+            db.execute("ALTER TABLE threads ADD COLUMN agent_path TEXT")
+            db.executemany("UPDATE threads SET agent_path=? WHERE id=?",
+                           [("/root/api", LEAD), ("/root/api/schema", WORKER)])
+        with sqlite3.connect(self.home / "thread_history_1.sqlite") as db:
+            for parent, child, kind in [(MAIN, LEAD, "interacted"), (LEAD, WORKER, "interacted"),
+                                        (LEAD, WORKER, "completed"), (LEAD, OTHER, "interacted")]:
+                body = {"kind": kind, "agentThreadId": child, "prompt": "PRIVATE-BODY"}
+                db.execute("INSERT INTO thread_items VALUES (?, 'subAgentActivity', 1400, NULL, ?)",
+                           (parent, json.dumps(body)))
+        result = self.call()[-1]
+        session, = result["_meta"]["orbit"]["sessions"]
+        self.assertEqual([a.get("agentPath") for a in session["agents"]], [None, "/root/api", "/root/api/schema"])
+        self.assertEqual(session["undirectedInteractions"], 2)
+        self.assertEqual(result["structuredContent"]["undirectedInteractions"], 2)
+        self.assertEqual(session["messages"], [{"at": 1300, "from": LEAD, "to": WORKER, "kind": "Message"}])
+        self.assertEqual(sum(item[2] == "interact" for item in session["log"]), 2)
+
+    def test_latest_turn_controls_status_even_when_edge_is_open(self):
+        def statuses():
+            return [a["status"] for a in self.call()[-1]["structuredContent"]["agents"]]
+        history = self.home / "thread_history_1.sqlite"
+        self.assertEqual(statuses(), ["unknown"] * 3)
+        with sqlite3.connect(history) as db:
+            db.executemany("INSERT INTO thread_turns VALUES (?,?,?,?,?)", [
+                (MAIN, 2, None, "inProgress", 1),
+                (WORKER, 4, None, "inProgress", 3),
+                (WORKER, 4, 4, "completed", 2),
+                (LEAD, 1, 4, "completed", 1),
+            ])
+        self.assertEqual(statuses(), ["working", "completed", "working"])
+        with sqlite3.connect(history) as db:
+            db.execute("UPDATE thread_turns SET completed_at=5, status='failed' WHERE thread_id=? AND rollout_ordinal=3", (WORKER,))
+            db.execute("INSERT INTO thread_turns VALUES (?, 6, 7, 'interrupted', 2)", (LEAD,))
+        self.assertEqual(statuses(), ["working", "interrupted", "failed"])
+        with sqlite3.connect(self.home / "state_5.sqlite") as db:
+            db.execute("UPDATE thread_spawn_edges SET status='closed' WHERE child_thread_id=?", (LEAD,))
+        self.assertEqual(statuses(), ["working", "closed", "failed"])
+
+    def test_parent_lifecycle_reconciles_missing_or_stale_turns(self):
+        history = self.home / "thread_history_1.sqlite"
+
+        def status():
+            return self.call()[-1]["structuredContent"]["agents"][2]["status"]
+
+        def marker(kind, ms, parent=LEAD):
+            body = json.dumps({"kind": kind, "agentThreadId": WORKER})
+            with sqlite3.connect(history) as db:
+                db.execute("INSERT INTO thread_items VALUES (?, 'subAgentActivity', ?, ?, ?)",
+                           (parent, ms, ms, body))
+
+        marker("started", 1900)
+        self.assertEqual(status(), "unknown")
+        marker("completed", 3200)
+        marker("interrupted", 4000, MAIN)  # The grandparent is not the direct owner.
+        marker("interacted", 5000)
+        self.assertEqual(status(), "completed")
+        with sqlite3.connect(history) as db:
+            db.execute("INSERT INTO thread_turns VALUES (?, 1, NULL, 'inProgress', 1)", (WORKER,))
+        self.assertEqual(status(), "completed")
+        with sqlite3.connect(history) as db:
+            db.execute("UPDATE thread_turns SET completed_at=3, status='completed'")
+        self.assertEqual(status(), "completed")
+        marker("started", 4100)
+        self.assertEqual(status(), "unknown")
+        with sqlite3.connect(history) as db:
+            db.execute("INSERT INTO thread_turns VALUES (?, 4, NULL, 'inProgress', 2)", (WORKER,))
+        self.assertEqual(status(), "working")
+        marker("interrupted", 4800)
+        self.assertEqual(status(), "unknown")  # Same second, ordering across threads is ambiguous.
+        marker("interrupted", 5200)
+        marker("completed", 5100)  # Late delivery of an older event.
+        self.assertEqual(status(), "interrupted")
+        marker("started", 5200)
+        self.assertEqual(status(), "unknown")
+        with sqlite3.connect(self.home / "state_5.sqlite") as db:
+            db.execute("UPDATE thread_spawn_edges SET status='closed' WHERE child_thread_id=?", (WORKER,))
+        self.assertEqual(status(), "closed")
+
+    def test_legacy_status_columns_are_optional(self):
+        with sqlite3.connect(self.home / "state_5.sqlite") as db:
+            db.execute("ALTER TABLE thread_spawn_edges DROP COLUMN status")
+        with sqlite3.connect(self.home / "thread_history_1.sqlite") as db:
+            db.execute("ALTER TABLE thread_turns DROP COLUMN rollout_ordinal")
+            db.executemany("INSERT INTO thread_turns VALUES (?,?,?,?)", [
+                (LEAD, 4, None, "inProgress"), (LEAD, 1, 2, "completed"),
+                (WORKER, 1, 2, "inProgress"),
+            ])
+        agents = self.call()[-1]["structuredContent"]["agents"]
+        self.assertEqual([a["status"] for a in agents], ["unknown", "working", "unknown"])
 
     def test_unavailable_desktop_artwork_does_not_block_team(self):
         self.env["CODEX_ELECTRON_RESOURCES_PATH"] = str(self.home)

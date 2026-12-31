@@ -162,7 +162,7 @@ The team view follows recorded parent relationships. Peers can communicate direc
 
 ## 6. Harness priorities and integration
 
-Develop and use each saved agent directly in [dates/codex/](../dates/codex/) as `<name>.toml`. The [build workflow](../README.md) reads that file and generates only `dates/antigravity/<name>.md` and `dates/claude-code/<name>.md`. Keep shared behavior in `developer_instructions`. Optional `<name>.antigravity.md` and `<name>.claude-code.md` files beside the TOML add instructions to one adaptation. Each destination project controls installation and selection of the main agent.
+Develop each saved agent in [dates/codex/](../dates/codex/) as `<name>.toml`. The [build workflow](../README.md) generates `dates/antigravity/<name>.md` and `dates/claude-code/<name>.md` and bundles Coordinator and Leader in Orbit. Keep shared behavior in `developer_instructions`. Optional `<name>.antigravity.md` and `<name>.claude-code.md` files beside the TOML add instructions to one adaptation. Each destination project controls installation and selection of the main agent.
 
 Focus on **Codex and Antigravity**. Both can read project-level `AGENTS.md`. Scope Coordinator guidance to the main conversation so a child that inherits those instructions still follows its delegated role. [Codex project instructions](https://learn.chatgpt.com/docs/agent-configuration/agents-md) · [Antigravity project instructions](https://antigravity.google/docs/migration/codex/)
 
@@ -172,7 +172,7 @@ Focus on **Codex and Antigravity**. Both can read project-level `AGENTS.md`. Sco
 
 If a Leader cannot launch a Worker, it can ask the Coordinator to arrange the assignment or handle an authorized code change itself. If nobody available can perform the work within the user's authorization and native permissions, report what remains pending.
 
-Start with **zero plugins**. Use prompts, then native configuration and shared files. Consider a shared tool or MCP only for a recurring unmet need. A platform-specific plugin is a later option for a confirmed gap.
+In Codex, [Orbit](../dashboard/README.md) bundles manual coordination, shared task state and monitoring. Native messages carry exchanges between agents. An assignment records its owner's communication path so another agent can find the right peer without a transcript. The dashboard stays optional during a run.
 
 ### Model names at distribution time
 
@@ -190,7 +190,7 @@ The [Codex template](../dates/codex/_template.toml) specifies Astra. The [conver
 
 ## 7. Evidence and design checks
 
-**Verified by the user in their Codex setup** — At least three levels of nesting work, and two sub-agents under the same parent can exchange messages directly in both directions. The sibling test included a request, reply, and acknowledgment without a parent relay. These results leave cross-branch routing, peer discovery, and idle-agent wake-up behavior open.
+**Local observations** — A history-free agent discovered a running sibling through the agent list and asked it directly for its assignment. A nested agent also received an acknowledgment from a different branch. Running entries supplied names and statuses without assignment details. Idle-agent wake-up remains unverified.
 
 Use the following scenarios to evaluate the proposed workflow.
 

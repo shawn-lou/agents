@@ -8,6 +8,8 @@
 
 ## Use the Coordinator in a project
 
+For manual activation, install [Orbit](../../dashboard/README.md) and select its Coordinator skill when you want delegation. The plugin bundles both roles. Skip the following project instructions unless you want this workflow active in every conversation.
+
 Copy the two linked TOML files into the destination project's `.codex/agents/` directory. Codex discovers these as [custom subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents). To use the Coordinator directly in the main conversation, add this guidance to the destination project's [AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md), preserving its own project instructions.
 
 ```markdown
@@ -31,4 +33,4 @@ Start a new conversation with GPT-6.3 Astra and modest reasoning effort. The TOM
 
 ## Author another profile
 
-Copy [the template](_template.toml) to `<agent-name>.toml`. The [build](../../README.md) reads these sources and writes only the [Antigravity](../antigravity/) and [Claude Code](../claude-code/) adaptations.
+Copy [the template](_template.toml) to `<agent-name>.toml`. The [build](../../README.md) writes the [Antigravity](../antigravity/) and [Claude Code](../claude-code/) adaptations and packages Coordinator and Leader for Orbit.

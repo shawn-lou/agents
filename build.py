@@ -1,4 +1,4 @@
-"""Convert native Codex agents to Antigravity and Claude Code Markdown."""
+"""Build Antigravity, Claude Code and the bundled Orbit role references."""
 
 import argparse
 from pathlib import Path
@@ -9,6 +9,7 @@ from dashboard.plugin.agent_format import TARGETS, read_agent, render as render_
 ROOT = Path(__file__).resolve().parent
 DATES = ROOT / "dates"
 SOURCE = DATES / "codex"
+ORBIT_ROLES = ROOT / "dashboard" / "plugin" / "skills" / "coordinator" / "references"
 
 
 def render(target, agent):
@@ -24,6 +25,9 @@ def distributions():
         agent = read_agent(path, placeholders)
         for target in TARGETS:
             yield DATES / target / f"{agent['name']}.md", render(target, agent)
+    # Bundle only these roles. A missing source must fail the build.
+    for filename in ("coordinator.toml", "leader.toml"):
+        yield ORBIT_ROLES / filename, (SOURCE / filename).read_text(encoding="utf-8")
 
 
 def main():
@@ -49,6 +53,9 @@ def main():
         for path in (DATES / target).glob("*.md"):
             if path.name != "README.md" and path not in outputs:
                 issues.append(f"Unexpected output: {path.relative_to(ROOT)}")
+    for path in ORBIT_ROLES.glob("*.toml"):
+        if path not in outputs:
+            issues.append(f"Unexpected output: {path.relative_to(ROOT)}")
     if issues:
         raise SystemExit("\n".join(issues))
     print(f"Verified {len(outputs)} distributions.")

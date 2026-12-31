@@ -2,6 +2,7 @@
 // directions are independent, since peers can talk without delegating work.
 const defaultBoard = {tab: 'team', selection: '', all: false, member: '', peer: ''};
 const board = {...defaultBoard};
+const teamPreferences = {showInactive: false};
 const shortId = id => id.length > 12 ? id.slice(-8) : id;
 
 function resetBoard() {
@@ -51,8 +52,8 @@ function tokenDetail(agent) {
 
 // Keep independent preferences for the Codex side panel and a wide tab.
 const teamLayouts = {
-  narrow: {view: 'list', zoom: 'fit'},
-  wide: {view: 'tree', zoom: 'fit'},
+  narrow: {view: 'list', zoom: 'auto'},
+  wide: {view: 'tree', zoom: 'auto'},
 };
 
 function teamLayout(width) {
@@ -61,13 +62,15 @@ function teamLayout(width) {
 
 function treeScale(mode, available, natural, action) {
   const fit = Math.max(1, Math.min(100, Math.floor(100 * available / natural)));
+  // Very long histories should scroll horizontally instead of shrinking to dots.
+  const automatic = Math.max(60, fit);
   if (action === 'fit') mode.zoom = 'fit';
   if (action === 'reset') mode.zoom = 100;
   if (action === 'in' || action === 'out') {
-    const current = mode.zoom === 'fit' ? fit : mode.zoom;
+    const current = mode.zoom === 'auto' ? automatic : mode.zoom === 'fit' ? fit : mode.zoom;
     mode.zoom = Math.min(160, Math.max(20, current + (action === 'in' ? 10 : -10)));
   }
-  return mode.zoom === 'fit' ? fit : mode.zoom;
+  return mode.zoom === 'auto' ? automatic : mode.zoom === 'fit' ? fit : mode.zoom;
 }
 
 function teamTools() {
@@ -106,8 +109,68 @@ function layoutTeam(button) {
   viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2;
 }
 
-function teamTree(session) {
-  const {agents, messages} = session;
+const agentStates = {
+  working: ['Working', 'The latest turn is in progress.'],
+  completed: ['Completed', 'The latest turn ended normally.'],
+  interrupted: ['Interrupted', 'The latest turn was interrupted.'],
+  failed: ['Failed', 'The latest turn failed.'],
+  closed: ['Closed', 'The agent thread was closed.'],
+  unknown: ['Unknown', 'No reliable turn status is available.'],
+};
+
+function agentState(agent) {
+  return Object.hasOwn(agentStates, agent.status) ? agent.status : 'unknown';
+}
+
+function statusTag(agent) {
+  const status = agentState(agent);
+  const [label, description] = agentStates[status];
+  return `<span class="agent-status ${status}" title="${description}">${label}</span>`;
+}
+
+function teamVisibility(agents, showInactive = teamPreferences.showInactive) {
+  const byId = new Map(agents.map(a => [a.id, a]));
+  const visible = new Set();
+  let working = 0, unknown = 0, inactive = 0;
+  for (const agent of agents) {
+    if (agent.parentId !== null) {
+      const status = agentState(agent);
+      if (status === 'working') working++;
+      else if (status === 'unknown') unknown++;
+      else {
+        inactive++;
+        if (!showInactive) continue;
+      }
+    }
+    visible.add(agent.id);
+  }
+  // Keep only the reporting path through inactive supervisors, even for deep
+  // or out-of-order teams. Never attach a working child to the wrong parent.
+  const ancestors = new Set();
+  for (const id of visible) {
+    let parent = byId.get(id).parentId;
+    while (byId.has(parent) && !visible.has(parent) && !ancestors.has(parent)) {
+      ancestors.add(parent);
+      parent = byId.get(parent).parentId;
+    }
+  }
+  return {visible, ancestors, working, unknown, inactive};
+}
+
+function teamFilter({working, unknown, inactive}) {
+  if (!working && !unknown && !inactive) return '';
+  return `<div class="team-filter">
+    <span class="activity-count" aria-live="polite">
+      <span>${working} active subagent${working === 1 ? '' : 's'}</span>${unknown ? ` · ${unknown} unknown` : ''}
+    </span>
+    <button role="switch" data-action="inactive" aria-label="Show inactive subagents"
+      aria-checked="${teamPreferences.showInactive}">Show inactive (${inactive})<i aria-hidden="true"></i></button>
+  </div>`;
+}
+
+function teamTree(session, view = teamVisibility(session.agents)) {
+  const {messages} = session;
+  const agents = session.agents.filter(a => view.visible.has(a.id) || view.ancestors.has(a.id));
   if (!agents.length) return empty('No observed agents', 'No team data was recorded for this session.');
   const children = new Map();
   for (const agent of agents) {
@@ -119,16 +182,28 @@ function teamTree(session) {
     if (seen.has(agent.id)) return '';
     seen.add(agent.id);
     const reports = linked ? children.get(agent.id) || [] : [];
+    const branch = reports.length ? `<ul>${reports.map(child => node(child)).join('')}</ul>` : '';
+    const marker = `<span class="node-marker">${agentIcon(agent, icon(agent.parentId === null || reports.length ? 'GitBranch' : 'Bot', 15))}</span>`;
+    const address = agent.agentPath ? `<code class="agent-path">${html(agent.agentPath)}</code>` : '';
+    if (view.ancestors.has(agent.id)) {
+      return `<li><div class="node ancestor" title="Reporting path to a visible subagent">
+        ${marker}<b>${html(agent.name)}</b>${statusTag(agent)}${address}</div>${branch}</li>`;
+    }
     const total = tokens(agent);
     const sent = messages.filter(m => m.from === agent.id).length;
     const received = messages.filter(m => m.to === agent.id).length;
     return `<li>
       <details class="node" data-id="${html(agent.id)}">
         <summary>
-          <span class="node-marker">${agentIcon(agent, icon(reports.length ? 'GitBranch' : 'Bot', 15))}</span>
+          ${marker}
           <span class="node-body">
-            <span class="node-name"><b>${html(agent.name)}</b>${icon('ChevronDown', 13)}
-              <small>${total === null ? 'Tokens unavailable' : shortNumber.format(total) + ' tokens'}</small></span>
+            <span class="node-name">
+              <span class="node-title"><b>${html(agent.name)}</b>${icon('ChevronDown', 13)}</span>
+              <span class="node-meta">${statusTag(agent)}
+                <small>${total === null ? 'Tokens unavailable' : shortNumber.format(total) + ' tokens'}</small>
+              </span>
+              ${address}
+            </span>
             ${agent.task ? `<span class="node-task">${html(agent.task)}</span>` : ''}
             <small>${html(agent.model || 'Model unavailable')}<span class="effort">${agent.effort ? html(agent.effort)+' effort' : 'Effort unavailable'}</span></small>
             ${contextMeter(agent)}
@@ -139,10 +214,10 @@ function teamTree(session) {
           <b>${number(total)}${total === null ? '' : ' tokens'}</b>
           ${tokenDetail(agent)}
           <button class="view-link" data-board="messages" data-member="${html(agent.id)}">
-            ${sent} sent · ${received} received ${icon('ChevronRight', 13)}</button>
+            ${session.undirectedInteractions && !sent && !received ? 'View messages' : `${sent} sent · ${received} received`} ${icon('ChevronRight', 13)}</button>
         </div>
       </details>
-      ${reports.length ? `<ul>${reports.map(child => node(child)).join('')}</ul>` : ''}
+      ${branch}
     </li>`;
   }
   const roots = (children.get(null) || []).map(agent => node(agent)).join('');
@@ -161,9 +236,13 @@ function messageList(list, preview = false) {
   const rows = list.flatMap(session => session.messages.map(message => ({session, message})))
     .filter(({message: m}) => [board.member, board.peer].every(id => !id || m.from === id || m.to === id))
     .sort((a,b) => a.message.age - b.message.age);
-  if (!rows.length) return '<p class="no-messages">No messages recorded for this selection.</p>';
+  const count = list.reduce((n,s) => n + (s.undirectedInteractions || 0), 0);
+  const note = count ? `<p class="interaction-note">${list.length === 1 ? 'This session has' : 'These sessions have'}
+    ${number(count)} interaction record${count === 1 ? '' : 's'} without sender and recipient details.
+    These may overlap with directed messages and cannot be filtered by participant.</p>` : '';
+  if (!rows.length) return note || '<p class="no-messages">No messages recorded for this selection.</p>';
   const visible = preview ? rows.slice(0, 2) : rows;
-  return visible.map(({session, message: m}) => {
+  return note + visible.map(({session, message: m}) => {
     const name = id => {
       const agent = session.agents.find(a => a.id === id);
       return agentIcon(agent) + html(agent?.name || 'Unknown agent');
@@ -185,11 +264,35 @@ function messagesPanel(list) {
       <select data-board-select="${key}" ${options.length ? '' : 'disabled'}>
         <option value="">${label}</option>
         ${options.map(a => `<option value="${html(a.id)}" ${a.id === board[key] ? 'selected' : ''}>
-          ${board.all ? shortId(a.session.id)+' · ' : ''}${html(a.name)}</option>`).join('')}
+          ${board.all ? shortId(a.session.id)+' · ' : ''}${html(a.name)}${a.agentPath ? ' · '+html(a.agentPath) : ''}</option>`).join('')}
       </select></label>`;
   const peers = member ? agents.filter(a => a.session === member.session && a.id !== member.id) : [];
   return `<div class="message-filters">${picker('member', 'All agents', agents)}${picker('peer', 'Anyone', peers)}</div>
     ${messageList(list)}`;
+}
+
+const taskStates = {
+  pending: ['Pending', 'unknown'],
+  running: ['Running', 'working'],
+  blocked: ['Blocked', 'interrupted'],
+  done: ['Done', 'completed'],
+  cancelled: ['Cancelled', 'closed'],
+};
+
+function tasksPanel(session) {
+  if (session.tasksUnavailable) return empty('Tasks unavailable', 'Orbit could not read this session’s tasks. Try refreshing.');
+  if (!session.tasks?.length) return empty('No tasks recorded', 'Use $orbit:coordinator in the chat to start a coordinated task.');
+  return session.tasks.map(task => {
+    const [label, style] = Object.hasOwn(taskStates, task.status) ? taskStates[task.status] : ['Unknown', 'unknown'];
+    const owners = (session.agents || []).filter(a => a.agentPath && a.agentPath === task.owner);
+    return `<article class="task-row">
+      <div class="task-heading"><small>${html(task.id)}</small><span class="agent-status ${style}">${label}</span></div>
+      <b>${html(task.title)}</b>
+      <small>Owner ${owners.length === 1 ? html(owners[0].name)+' · ' : ''}<code>${html(task.owner)}</code></small>
+      ${task.scope ? `<small>Scope <code>${html(task.scope)}</code></small>` : ''}
+      ${task.dependencies?.length ? `<small>Depends on ${html(task.dependencies.join(', '))}</small>` : ''}
+    </article>`;
+  }).join('');
 }
 
 function usagePanel(list) {
@@ -211,68 +314,87 @@ function usagePanel(list) {
   </article>`).join('')}`;
 }
 
-function teamBoard() {
-  const project = currentProject();
+function teamScope() {
   const direct = currentSession();
+  const project = direct?.project || currentProject();
   const choices = project ? sessions.filter(s => s.project === project) : sessions;
   const pin = board.selection || (live ? source.focus : project?.demo || 's-42');
   const selected = direct || choices.find(s => s.id === pin);
-  const options = choices.map(s => `<option value="${s.id}" ${!board.all && s === selected ? 'selected' : ''}>${html(s.project.name)} · ${shortId(s.id)} · ${html(s.title)}</option>`).join('');
+  return {direct, project, choices, selected};
+}
+
+function sessionRows(choices, query, selectedId, includeAll) {
+  const filter = query.trim().toLowerCase();
+  const multiple = new Set(choices.map(s => s.project.key)).size > 1;
+  const row = (id, title, detail) => `<button class="session-item" data-option="${html(id)}"
+    aria-pressed="${id === selectedId}">
+    <span class="info"><b>${html(title)}</b><small>${html(detail)}</small></span>
+    ${id === selectedId ? icon('Check', 16) : ''}
+  </button>`;
+  const items = [];
+  if (includeAll && 'all sessions'.includes(filter)) {
+    items.push(row('*', 'All sessions', choices.length+' sessions'));
+  }
+  for (const s of choices) {
+    if (![s.title, s.project.name, s.id].some(v => v.toLowerCase().includes(filter))) continue;
+    const count = s.agents.length;
+    const details = [shortId(s.id), count+' agent'+(count === 1 ? '' : 's'), ago(s.age)];
+    if (multiple) details.unshift(s.project.name);
+    items.push(row(s.id, s.title, details.join(' · ')));
+  }
+  return items.join('') || '<p class="no-results" role="status">No matching sessions</p>';
+}
+
+function selectSession(value) {
+  board.all = value === '*';
+  if (!board.all) board.selection = value;
+  board.member = board.peer = '';
+}
+
+const allowsAllSessions = tab => tab === 'messages' || tab === 'usage';
+
+function teamBoard() {
+  const {choices, selected} = teamScope();
   if (!selected && !choices.length) return empty('No observed sessions', 'Waiting for local Codex activity.');
-  if (!selected) return `<section id="board"><label class="agent-picker">Choose a session to view its team
-    <select data-board-select="selection" aria-label="Select session"><option value="" disabled selected>Choose a session…</option>${options}</select>
-    </label></section>`;
+  if (!selected) return empty('Choose a session', 'Select a session in the header to view its team.');
   const list = board.all ? choices : [selected];
-  const scopeAction = board.tab === 'team' ?
-    `<a class="view-link" href="${url('session/'+selected.id)}">Open session ${icon('ChevronRight', 13)}</a>` :
-    `<button class="view-link" data-board-select="selection" value="${board.all ? selected.id : '*'}">
-      ${board.all ? 'Back to session' : 'All sessions'}${icon('ChevronRight', 13)}</button>`;
-  const scope = direct ? '' : `<div class="board-scope">
-    <div class="section-head">
-      <small>${icon('Folder', 14)}${html(board.all ? (project?.name || 'All projects') : selected.project.name+' · '+shortId(selected.id))}</small>
-      ${scopeAction}
-    </div>
-    <label class="choose-team">
-      <b>${board.all ? 'All sessions' : html(selected.title)}</b>${icon('ChevronDown', 15)}
-      <select aria-label="Select session" data-board-select="selection">
-        ${board.tab === 'team' ? '' : `<option value="*" ${board.all ? 'selected' : ''}>All sessions</option>`}
-        ${options}
-      </select>
-    </label>
-  </div>`;
   const tab = (key, label, count) => `<button data-board="${key}" aria-pressed="${board.tab === key}">
     ${label}${count === undefined ? '' : `<small>${count}</small>`}</button>`;
   const tabs = `<div class="board-bar"><div class="board-tabs" role="group" aria-label="Agent views">
     ${tab('team','Team',board.all ? undefined : selected.agents.length)}
-    ${tab('messages','Messages',list.reduce((n,s) => n+s.messages.length, 0))}
+    ${root.dataset.source === 'snapshot' ? '' : tab('tasks','Tasks',
+      board.all || selected.tasksUnavailable ? undefined : selected.tasks?.length ?? 0)}
+    ${tab('messages','Messages',list.reduce((n,s) => n+s.messages.length, 0) || undefined)}
     ${tab('usage','Usage')}
   </div>${board.tab === 'team' && selected.agents.length ? teamTools() : ''}</div>`;
   let contents;
   if (board.tab === 'messages') contents = messagesPanel(list);
+  else if (board.tab === 'tasks') contents = tasksPanel(selected);
   else if (board.tab === 'usage') contents = usagePanel(list);
-  else contents = `<div class="org-viewport">${teamTree(selected)}</div><div class="section-head">
-    <h2>Latest messages</h2><button class="view-link" data-board="messages">View all${icon('ChevronRight', 13)}</button>
-    </div>${messageList(list, true)}`;
-  return `<section id="board" aria-label="Session team">${scope}${tabs}${contents}</section>`;
+  else {
+    const view = teamVisibility(selected.agents);
+    contents = `${teamFilter(view)}<div class="org-viewport">${teamTree(selected, view)}</div>
+      <div class="section-head">
+        <h2>Latest messages</h2><button class="view-link" data-board="messages">View all${icon('ChevronRight', 13)}</button>
+      </div>${messageList(list, true)}`;
+  }
+  return `<section id="board" aria-label="Session team">${tabs}${contents}</section>`;
 }
 
 function updateBoard(control) {
   const {board: tab, boardSelect: key, member} = control.dataset;
   if (tab) {
     board.tab = tab;
-    if (tab === 'team') board.all = false;
+    if (!allowsAllSessions(tab)) board.all = false;
     board.member = member || '';
     board.peer = '';
-  } else if (key === 'selection') {
-    board.all = control.value === '*';
-    if (!board.all) board.selection = control.value;
-    board.member = board.peer = '';
   } else if (key === 'member') {
     board.member = control.value;
     board.peer = '';
   } else if (key === 'peer') {
     board.peer = control.value;
   }
+  renderShell();
   $('#board').outerHTML = teamBoard();
   layoutTeam();
   const target = tab ? $(`.board-tabs [data-board="${tab}"]`) : $(`${control.localName}[data-board-select="${key}"]`);

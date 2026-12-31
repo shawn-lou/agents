@@ -64,6 +64,15 @@ const demoTeam = [
   [0, 'Review keyboard navigation', 'Low', 12980, 1720, 11520],
 ];
 
+const demoTasks = [
+  {id: 'T1', owner: '/root/panel/layout', title: demoTeam[2][1], status: 'done',
+    scope: 'ui/codex.css', dependencies: [], revision: 2},
+  {id: 'T2', owner: '/root/panel/chart', title: demoTeam[3][1], status: 'running',
+    scope: 'ui/charts.js', dependencies: ['T1'], revision: 2},
+  {id: 'T3', owner: '/root/review', title: demoTeam[4][1], status: 'blocked',
+    scope: 'Session picker and chart controls', dependencies: ['T1', 'T2'], revision: 1},
+];
+
 // Minutes before the last event, sender, recipient, kind and illustrative summary.
 const demoMessages = [
   [38, 0, 1, 'Assignment', 'Design a single column for the Codex panel. Keep all four views accessible.'],
@@ -84,10 +93,13 @@ const demoMessages = [
 function sampleAgents(id, size, last, index) {
   return demoTeam.slice(0, size).map(([parent, task, effort, input, output, used], i) => {
     const missing = last === 'join' && i === size - 1;
+    const status = id === 's-42' ? ['working', 'working', 'completed', 'working', 'interrupted'][i] :
+      missing ? 'unknown' : ['end', 'stop'].includes(last) ? 'completed' :
+      last === 'leave' && i === size - 1 ? 'closed' : 'working';
     const scale = value => Math.round(value / (1 + index % 9));
     return {
       id: id + '-' + i, name: ['Coordinator', 'Leader'][i] || 'Worker ' + (i - 1),
-      parentId: parent === null ? null : id + '-' + parent,
+      parentId: parent === null ? null : id + '-' + parent, status,
       task: id === 's-42' ? task : null,
       model: 'GPT-6.3 Astra', effort: missing ? null : effort,
       usage: missing ? null : {input: scale(input), output: scale(output)},
@@ -131,5 +143,6 @@ sessions = activity.map(([title, project, age, span, size, last, count], index) 
   add(last, last === 'end' || last === 'stop' ? 0 : size - 1, 0);
   log.sort((a, b) => a.age - b.age);
   return {id, title, project: projects[project], age, agents, log, last,
+    tasks: id === 's-42' ? demoTasks : [],
     messages: sampleMessages(id, agents, age, log)};
 });

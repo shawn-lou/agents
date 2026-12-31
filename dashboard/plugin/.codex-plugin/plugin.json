@@ -1,19 +1,19 @@
 {
   "name": "orbit",
-  "version": "0.3.1",
-  "description": "Inspect a local Codex team, collaboration events and per-agent usage without a web service.",
+  "version": "0.5.1",
+  "description": "Inspect local Codex teams and usage, or explicitly invoke $orbit:coordinator to delegate work and share tasks, decisions and file reservations.",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "Orbit",
-    "shortDescription": "Explore Codex teams and token usage",
+    "shortDescription": "Inspect teams and coordinate work in Codex",
     "category": "Productivity",
-    "capabilities": ["Read", "Interactive"],
+    "capabilities": ["Read", "Write", "Interactive"],
     "logo": "./ui/orbit.svg",
     "composerIcon": "./ui/orbit.svg",
     "defaultPrompt": [
       "Show the team dashboard for this Codex conversation.",
-      "Show agent communication for this project.",
+      "$orbit:coordinator Review the current changes and report findings without editing files.",
       "Compare token usage across the agents in this session."
     ]
   }
