@@ -1,5 +1,43 @@
 # Personalized agents
 
+Orbit brings the team dashboard, on-demand Coordinator, Leader instructions and shared tasks together in one Codex plugin.
+
+## Install Orbit on a new computer
+
+Paste this entire prompt into a **local Codex chat** on the new computer. It works from any folder. You can reuse it to refresh an existing Git-based installation.
+
+```text
+Install or update Orbit for my current Codex user on this computer.
+Use the Git marketplace at https://github.com/shawn-lou/agents.git (main).
+Keep coordination opt-in. Do not edit AGENTS.md, install separate roles
+or skills, change unrelated settings, or start a team.
+
+1. Check Git, Codex CLI plugin support, repository access and Python 3.11+
+   available as python3 on Codex's PATH. If a prerequisite is missing,
+   tell me the exact blocker and the fix for this OS.
+2. Run codex plugin marketplace list --json and look for personal-agents.
+   If absent, run:
+   codex plugin marketplace add https://github.com/shawn-lou/agents.git --ref main --json
+   For an existing entry, check its source and ref in the personal-agents
+   marketplace section of CODEX_HOME/config.toml (default ~/.codex/config.toml).
+   If it points to this Git source on main, run:
+   codex plugin marketplace upgrade personal-agents --json
+   If the source or ref differs, is unclear, or uses a local checkout,
+   stop and report the mismatch. Stop on any marketplace errors.
+3. Run codex plugin add orbit@personal-agents --json
+4. Run codex plugin list --marketplace personal-agents --json
+   Verify that orbit@personal-agents is installed and enabled. Check that
+   the installed Orbit MCP server starts and answers tools/list via stdio.
+   Report the version, install path, checks and any unresolved problems.
+   Tell me how to open the dashboard and invoke Coordinator in a new chat.
+```
+
+After installation, start a fresh chat in a project. Ask **“Show the Orbit dashboard for this conversation.”** To delegate work, send `$orbit:coordinator Review this project and summarize the test gaps.` The Coordinator chooses the Worker count. Leaders require an explicit request.
+
+See the [Orbit guide](dashboard/README.md) for local checkout installation, dashboard views and verification.
+
+## Agent sources
+
 Develop each agent in English as a native Codex TOML file. Use that file directly in Codex. The build converts it into two Markdown profiles.
 
 | Directory | Purpose | Project installation path |
@@ -9,8 +47,6 @@ Develop each agent in English as a native Codex TOML file. Use that file directl
 | [dates/claude-code/](dates/claude-code/) | Generated [Claude Code](https://code.claude.com/docs/en/sub-agents) Markdown | `.claude/agents/` |
 
 ## Use the existing agents
-
-For on-demand use, install [Orbit](dashboard/README.md) from this repository's marketplace. One plugin provides the dashboard, the explicit Coordinator skill, both role instructions and local task coordination. Opening the dashboard leaves ordinary chats alone.
 
 The [native project setup](dates/codex/README.md#use-the-coordinator-in-a-project) is an alternative for projects that deliberately enable coordination by default. The Coordinator chooses how many built-in Workers to use. Leaders require an explicit user request.
 

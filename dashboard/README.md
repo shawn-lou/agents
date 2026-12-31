@@ -4,7 +4,11 @@ Orbit is a local [Codex plugin](plugin/.codex-plugin/plugin.json) with a read-on
 
 ## Install Orbit
 
-The [repository marketplace](../.agents/plugins/marketplace.json) exposes `orbit@personal-agents`. To install it deliberately, run the following from the repository root.
+On a new computer, use the [copyable installation prompt](../README.md#install-orbit-on-a-new-computer). Codex fetches the marketplace from GitHub and manages its own checkout.
+
+### Install from a local checkout
+
+For development, you can register the [repository marketplace](../.agents/plugins/marketplace.json) directly from the repository root instead. Choose one source for `personal-agents`. Keep the local checkout in place if you use this option.
 
 ```sh
 codex plugin marketplace add .
