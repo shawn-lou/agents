@@ -10,6 +10,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugin"))
+import coordinators
 import teamwork
 
 
@@ -36,6 +37,26 @@ class TeamworkTests(unittest.TestCase):
 
     def start(self):
         return self.ok("team_start")["team"]
+
+    def test_team_binding_requires_current_confirmation_and_recovers_exact_team(self):
+        def command(action, **args):
+            return coordinators.command(self.home, self.thread, dict(action=action, **args))
+
+        target = dict(activation=command("init", request_id="a")["activation"])
+        self.reject("team_start")
+        self.reject("team_start", **target)
+        command("confirm", **target, revision=1)
+        team = self.ok("team_start", **target)["team"]
+        self.assertEqual(command("read")["team"], team)
+        self.assertEqual(self.ok("team_read", team=team)["coordinator"]["activation"], target["activation"])
+        self.assertNotIn(team, str(coordinators.panel(self.home, self.thread)))
+        command("init", request_id="b")
+        self.reject("team_start", **target)
+        self.assertNotIn("team", command("read"))
+        command("switch", **target)
+        self.assertEqual(self.ok("team_start", **target)["team"], team)
+        with patch.dict(os.environ, CODEX_THREAD_ID=str(uuid4())):
+            self.reject("team_start", **target)
 
     def test_no_creation_before_explicit_start(self):
         self.reject("team_read", team=uuid4().hex)

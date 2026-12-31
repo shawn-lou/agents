@@ -1,6 +1,7 @@
 # Copy this file and match the name to the new filename without .toml.
 name = "<agent-name>"
 description = "<Describe when to delegate a task to this agent and what it delivers.>"
+# This model pins the invoked Codex profile. Delegation preferences are separate.
 model = "gpt-6.3-astra"
 
 developer_instructions = '''

@@ -1,6 +1,6 @@
 # Orbit for Codex
 
-Orbit is a local [Codex plugin](plugin/.codex-plugin/plugin.json) with a read-only dashboard, an explicit Coordinator skill and shared task tools. Codex starts one MCP server entry point over standard input and output. Orbit requires Python 3.11+ on PATH as `python3` and uses only the standard library. It opens no listening port and needs no Docker container, account, API key, global hook or background collector.
+Orbit is a local [Codex plugin](plugin/.codex-plugin/plugin.json) with a team dashboard, per-Coordinator delegation settings and shared task tools. The MCP server runs over standard input and output. The dashboard and Native workflow require only Python 3.11+ on PATH as `python3` and its standard library. Independent App Server sessions additionally require the pinned Python SDK.
 
 ## Install Orbit
 
@@ -24,9 +24,67 @@ Select **Coordinator** under Orbit in the skill picker. For example, send `$orbi
 
 The [skill](plugin/skills/coordinator/SKILL.md) includes both role instructions. No separate profile installation or global `AGENTS.md` change is required. A standalone `$coordinator` installed before Orbit 0.5 remains separate. Choose the qualified Orbit entry for shared tracking. Remove any earlier always-on guidance if you want manual activation only.
 
-The Coordinator decides how many Workers to use. It delegates directly even on broad tasks. Only an explicit user request activates a Leader. Workers report to their delegator and contact peers only when needed.
+The Coordinator chooses how many Workers to use and routes each assignment independently. Native Workers can inspect the checkout, edit files and use plugins. Independent sessions review supplied material in temporary read-only workspaces with plugins disabled. If you explicitly request a Leader, that Leader owns its branch and asks the Coordinator to operate any independent sessions on its behalf.
 
 Codex carries direct messages. Orbit records brief assignments, dependencies, decisions and optional advisory file reservations under `$CODEX_HOME/orbit/teamwork.db` (normally `~/.codex/orbit/teamwork.db`). Records persist beyond the plugin cache. Only share information suitable for every participant in the team. The local database assumes one trusted operating-system account. Never include private conversations or credentials.
+
+### Delegation settings
+
+Each new Coordinator shows the eligible runtimes, model and effort choices, Worker limits and shared Session capacity. Choose **Keep and continue**, **Change settings**, or type “Limit this Coordinator to two Workers and proceed.” Confirmation applies to the settings you saw. Orbit keeps your task and waits for confirmation before creating a team or delegating. If you invoked the skill alone, include your task in the reply. Direct follow-ups reuse that Coordinator.
+
+In the live **Delegation** panel, select the Coordinator, review the proposed changes and save. A save takes effect when you next message that Coordinator. Saving during startup still requires confirmation of the revised settings. Selecting a different Coordinator in the panel leaves the chat target unchanged. Address the intended Coordinator by reference in chat. You can also change settings directly in that message before dispatch. Running turns keep their settings. Existing Workers retain their model and effort.
+
+To seed new Coordinators, create `$CODEX_HOME/orbit/settings.toml` (normally `~/.codex/orbit/settings.toml`). For example, allow four distinct Workers across all branches, with two working at once.
+
+```toml
+version = 1
+
+[limits]
+workers = 4
+parallel_workers = 2
+
+[defaults]
+effort = "medium"
+```
+
+Zero for either Worker limit disables dispatch. Completed Workers still count toward the total. A requested Leader shares the team's Worker allocation. Native limits rely on the delegator and host. Model and effort availability depends on the runtime and account. See [delegation settings](../docs/orbit-delegation-settings.md) for model lists, role preferences and sharing controls.
+
+**Recovery.** Resume the exact Coordinator in the same chat. If a save conflicts with a newer revision, reload and review the changes. Use chat when the panel cannot verify the conversation or save settings. Static snapshots are read-only. Fix invalid personal defaults before creating or resetting a Coordinator.
+
+For teams linked to a Coordinator, task records and Session receipts survive a process restart. The receipts omit prompts and answers. Lost sessions cannot resume. Unconfirmed active work still consumes team capacity, so reconcile outstanding assignments and never replay an uncertain request.
+
+### Independent App Server sessions
+
+Orbit exposes 17 MCP tools by default, including `orbit_coordinator`, the app's `orbit_settings_save` and six session tools. Discovery starts no model and installs nothing. Running an independent session consumes model usage and requires a signed-in `codex` on PATH with access to the selected model (default `gpt-6.3-astra`). Use a trusted local account.
+
+1. In an activated dedicated virtual environment, run `python -m pip install openai-codex==0.180.0`. Launch Codex from that shell. Verify that the plugin's `python3 -m pip show openai-codex` reports version `0.180.0` from the same environment.
+2. To use Native only, skip SDK installation, set `ORBIT_SESSIONS=0` in the environment that launches Codex and restart the host. This leaves 11 tools. The process shares three active Session turns across teams by default. Set a positive `ORBIT_SESSION_LIMIT` before launch or specify `limits.session_turns` in the personal file. When both are set, the lower ceiling applies.
+3. Try `$orbit:coordinator Use an independent session to check these export rows for duplicate pairs: A/west, B/west, A/east, A/west. Report the matching row numbers.`
+
+On Windows, a virtual environment may provide only `python.exe`. In PowerShell with Python 3.11+, create an Orbit environment and give the plugin a local `python3.exe` launcher.
+
+```powershell
+$venv = Join-Path $env:LOCALAPPDATA 'Orbit\venv'
+if (!(Test-Path "$venv\Scripts\python.exe")) { python -m venv $venv }
+if (!(Test-Path "$venv\Scripts\python3.exe")) {
+    Copy-Item "$venv\Scripts\python.exe" "$venv\Scripts\python3.exe"
+}
+& "$venv\Scripts\python.exe" -m pip install openai-codex==0.180.0
+$env:Path = "$venv\Scripts;$env:Path"
+python3 -m pip show openai-codex
+```
+
+Check that the package location is under the Orbit environment. Start `codex` in that shell. In a new shell, repeat the `$venv` and `$env:Path` assignments before launching. This leaves the global PATH unchanged.
+
+For a separate development host using uv, run this MCP server command from the repository root. It launches a separate process with its own sessions.
+
+```sh
+uv run --no-project --with openai-codex==0.180.0 python -B dashboard/plugin/orbit.py --stdio
+```
+
+For a team linked to the current conversation, `orbit_session_list(team)` returns `team`, `limit`, `active`, `runtime_issue` and `sessions`. Check `runtime_issue` for CLI availability and SDK version errors. If the SDK is missing, independent sessions are unavailable and Native work remains available. Session handles and answers expire when the process exits. The shared task record persists.
+
+The Coordinator can continue a completed turn with `orbit_session_send`. When full sharing is allowed, `orbit_session_relay(team, source, source_turn, session, target_turn, message)` sends the **entire latest public source answer** plus the instruction to the target session. Review the answer first and relay only material safe to share. Both turns must be the latest completed turns for distinct current running tasks on the same team. Supply their exact turn IDs. Each target can receive a given source turn only once. Follow-ups must honor the same sharing restrictions.
 
 ## Views
 
@@ -74,3 +132,5 @@ python3 build.py --check
 ```
 
 The Python tests use disposable local indexes and a copy of the plugin. Node is needed only for the JavaScript tests. The plugin never runs a selected workspace's build script.
+
+See the [Phase 0 App Server experiment](phase0/README.md) for a separate, optional live check.

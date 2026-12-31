@@ -1,6 +1,6 @@
 # Personalized agents
 
-Orbit brings the team dashboard, on-demand Coordinator, Leader instructions and shared tasks together in one Codex plugin.
+Orbit brings the team dashboard, on-demand Coordinator and shared tasks together in one Codex plugin. The Coordinator can combine native agents with independent App Server sessions for reviews of supplied material.
 
 ## Install Orbit on a new computer
 
@@ -10,11 +10,11 @@ Paste this entire prompt into a **local Codex chat** on the new computer. It wor
 Install or update Orbit for my current Codex user on this computer.
 Use the Git marketplace at https://github.com/shawn-lou/agents.git (main).
 Keep coordination opt-in. Do not edit AGENTS.md, install separate roles
-or skills, change unrelated settings, or start a team.
+or skills, change unrelated settings, start a team or launch a model.
 
-1. Check Git, Codex CLI plugin support, repository access and Python 3.11+
-   available as python3 on Codex's PATH. If a prerequisite is missing,
-   tell me the exact blocker and the fix for this OS.
+1. Check Git, Codex CLI plugin support, repository access and Python 3.11+.
+   Orbit needs python3 on Codex's PATH. On Windows, step 4 can provide it
+   from python.exe. Report any missing prerequisite and the fix for this OS.
 2. Run codex plugin marketplace list --json and look for personal-agents.
    If absent, run:
    codex plugin marketplace add https://github.com/shawn-lou/agents.git --ref main --json
@@ -25,14 +25,29 @@ or skills, change unrelated settings, or start a team.
    If the source or ref differs, is unclear, or uses a local checkout,
    stop and report the mismatch. Stop on any marketplace errors.
 3. Run codex plugin add orbit@personal-agents --json
-4. Run codex plugin list --marketplace personal-agents --json
+4. If python3 is missing or needs the SDK, create or reuse a dedicated Orbit
+   virtual environment. On Windows, if Scripts\python3.exe is absent, copy
+   Scripts\python.exe to Scripts\python3.exe inside that environment.
+   Prepend Scripts (bin on Unix) to PATH only for the shell launching Codex.
+   Unless ORBIT_SESSIONS=0, check for openai-codex==0.180.0 and install it
+   if needed using the activated environment's python:
+   python -m pip install openai-codex==0.180.0
+   Do not change system Python or global PATH. Verify the plugin's python3
+   resolves to the intended environment and give the launch steps for reuse.
+   Report a missing python3 as a plugin blocker. A missing SDK only blocks
+   independent sessions.
+5. Run codex plugin list --marketplace personal-agents --json
    Verify that orbit@personal-agents is installed and enabled. Check that
    the installed Orbit MCP server starts and answers tools/list via stdio.
+   Expect 17 tools by default or 11 with ORBIT_SESSIONS=0. Discovery alone
+   does not verify SDK readiness. Report SDK and CLI checks separately.
    Report the version, install path, checks and any unresolved problems.
    Tell me how to open the dashboard and invoke Coordinator in a new chat.
 ```
 
-After installation, start a fresh chat in a project. Ask **“Show the Orbit dashboard for this conversation.”** To delegate work, send `$orbit:coordinator Review this project and summarize the test gaps.` The Coordinator chooses the Worker count. Leaders require an explicit request.
+After installation, start a fresh chat in a project. Ask **“Show the Orbit dashboard for this conversation.”** Opening the dashboard or discovering tools launches no model.
+
+To delegate work, send `$orbit:coordinator Review this project and summarize the test gaps.` Each new Coordinator shows its [delegation settings](dashboard/README.md#delegation-settings) and waits for confirmation. Choose **Keep and continue**, **Change settings**, or reply “Use at most two Workers and proceed.” Leaders require an explicit request. Independent sessions consume model usage when run.
 
 See the [Orbit guide](dashboard/README.md) for local checkout installation, dashboard views and verification.
 

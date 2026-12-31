@@ -441,6 +441,7 @@ function go(page) {
 
 function act(button) {
   const {action, option, menu, metric, actor, format} = button.dataset;
+  if (button.dataset.policy) return changePolicy(button);
   if (action === 'agent' || button.dataset.attentionAgent) return openAgent(button);
   if (button.dataset.attentionTask) return openTask(button);
   if (action === 'agent-back') return $('#agent-view').close();
@@ -482,7 +483,12 @@ document.addEventListener('error', e => {
 }, true);
 
 document.addEventListener('change', e => {
+  if (e.target.dataset.policy === 'coordinator') return changePolicy(e.target);
   if (e.target.matches('select[data-board-select]')) updateBoard(e.target);
+});
+
+document.addEventListener('input', e => {
+  if (e.target.closest('#delegation')) editPolicy(e.target);
 });
 
 document.addEventListener('click', e => {
@@ -542,7 +548,7 @@ function refreshPage() {
   const ref = focus.closest('.node')?.dataset.id;
   const attention = ['attentionAgent','attentionTask','taskId'].find(k => Object.hasOwn(focus.dataset, k));
   const position = attention && focus.getBoundingClientRect();
-  const controls = ['board','layout','zoom','metric','actor','boardSelect','menu','action'];
+  const controls = ['board','layout','zoom','metric','actor','boardSelect','menu','action','policy','setting'];
   const key = controls.find(k => Object.hasOwn(focus.dataset, k));
   renderPage();
   for (const node of document.querySelectorAll('.node')) node.open = open.includes(node.dataset.id);
@@ -560,7 +566,8 @@ function refreshPage() {
     node?.querySelector(focus.localName)?.focus({preventScroll:true});
   } else if (key && !focus.isConnected) {
     const next = [...document.querySelectorAll('#main button, #main select')].find(b =>
-      b.localName === focus.localName && b.dataset[key] === focus.dataset[key]);
+      b.localName === focus.localName && b.dataset[key] === focus.dataset[key] &&
+      b.dataset.model === focus.dataset.model);
     next?.focus({preventScroll:true});
   }
 }
@@ -612,6 +619,7 @@ function unavailable() {
 // MCP Apps communicates with the embedding host. A snapshot has no bridge.
 let requestId = 0;
 let viewer;
+let policyRequest;
 
 function openAgent(button) {
   if (viewer || !embedded) return;
@@ -709,7 +717,7 @@ let refreshTimer;
 let inView = true;
 
 function interacting() {
-  return Boolean(viewer) || $('#dialog').open || !$('#popover').hidden || $('.plot:focus-visible') ||
+  return Boolean(viewer || policyRequest) || $('#dialog').open || !$('#popover').hidden || $('.plot:focus-visible') ||
     document.activeElement?.matches(':is(input, textarea, select:open)');
 }
 
@@ -751,7 +759,7 @@ function request(method, params) {
 }
 
 function requestRefresh() {
-  if (!embedded || pending) return;
+  if (!embedded || pending || policyRequest) return;
   clearTimeout(refreshTimer);
   $('[data-action="refresh"]').disabled = true;
   if (!initialized) return initialize();
@@ -778,6 +786,9 @@ function startBridge() {
   window.addEventListener('message', event => {
     const rpc = event.data;
     if (event.source !== window.parent || rpc?.jsonrpc !== '2.0') return;
+    if (policyRequest && rpc.id === policyRequest.id && !rpc.method) {
+      return finishPolicySave(rpc.result, rpc.error?.code);
+    }
     if (viewer?.request && rpc.id === viewer.request.id && !rpc.method) {
       return finishAgentRead(rpc.result?._meta?.agentContext);
     }

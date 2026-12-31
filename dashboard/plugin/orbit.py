@@ -11,6 +11,8 @@ import sys
 import time
 
 sys.dont_write_bytecode = True
+import delegation_api
+import sessions
 import teamwork
 from avatars import avatar_images, avatar_slot
 from collector import Collector, project_root, read_only, thread_id
@@ -115,14 +117,29 @@ def agent_context(args):
 
 def panel_scope(params):
     """Resolve the invoking thread only. The MCP process runs in its plugin cache."""
-    meta = params.get("_meta") or {}
-    key = thread_id(meta.get("threadId", os.environ.get("CODEX_THREAD_ID")))
+    meta = params.get("_meta", {})
+    if not isinstance(meta, dict):
+        return None
+    source = meta.get("threadId", os.environ.get("CODEX_THREAD_ID"))
+    key = thread_id(source) if isinstance(source, str) else None
     if key:
         with closing(read_only(codex_home() / "state_5.sqlite")) as db:
             row = db.execute("SELECT cwd FROM threads WHERE id=? AND archived=0 AND thread_source='user'",
                              (key,)).fetchone()
         if row and row["cwd"] and Path(row["cwd"]).is_dir():
             return {"project": row["cwd"], "thread": key}
+    return None
+
+
+def coordinator_root(params):
+    """Only a host-supplied, unambiguous user thread may access its settings."""
+    env = os.environ.get("CODEX_THREAD_ID")
+    try:
+        scope = panel_scope(params)
+    except (ValueError, OSError, sqlite3.Error):
+        return None
+    if scope and (not env or scope["thread"] == thread_id(env)):
+        return scope["thread"]
     return None
 
 
@@ -161,7 +178,7 @@ def document(data=None):
 
     mode = "snapshot" if data is not None else "mcp"
     payload = json.dumps(data, ensure_ascii=True, separators=(",", ":")).replace("<", r"\u003c")
-    scripts = "\n".join(asset(name + ".js") for name in ("icons", "activity", "charts", "team", "app"))
+    scripts = "\n".join(asset(name + ".js") for name in ("icons", "activity", "charts", "team", "delegation", "app"))
     return f"""<!doctype html>
 <html lang="en" data-source="{mode}" data-version="{VERSION}">
 <head><meta charset="utf-8">
@@ -211,6 +228,15 @@ def call_tool(params):
                 "content": [{"type": "text", "text":
             "Cannot read Codex activity. Check the absolute workspace path, thread UUID, local Codex index and CODEX_HOME."}]}
     attach_tasks(data)
+    # Settings belong only to the invoking conversation, never to a browsed project.
+    try:
+        root = coordinator_root(params)
+        if root and ("thread" not in args or thread_id(args["thread"]) == root):
+            current = next((s for s in data["sessions"] if s["id"] == root), None)
+            if current is not None and (settings := delegation_api.panel(codex_home(), root)):
+                current["delegation"] = settings
+    except (ValueError, OSError, sqlite3.Error):
+        pass  # Keep unrelated dashboard views working when the editor is unavailable.
     target = next((s for s in data["sessions"] if s["id"] == data["focus"]), None)
     summary = {"sessionCount": len(data["sessions"]), "partial": data["partial"], "observed": data["observed"],
                "focus": data["focus"], "agents": target["agents"] if target else [],
@@ -232,12 +258,24 @@ def dispatch(method, params):
     if method == "ping":
         return {}
     if method == "tools/list":
-        return {"tools": [TOOL, PANEL, AGENT_CONTEXT, *teamwork.TOOLS]}
+        return {"tools": [TOOL, PANEL, AGENT_CONTEXT, *teamwork.TOOLS, *sessions.tools(), *delegation_api.TOOLS]}
     if method == "tools/call":
         if params.get("name") == AGENT_CONTEXT["name"]:
             return agent_context(params.get("arguments"))
+        if any(tool["name"] == params.get("name") for tool in delegation_api.TOOLS):
+            return delegation_api.call(params, codex_home(), coordinator_root(params))
         if any(tool["name"] == params.get("name") for tool in teamwork.TOOLS):
-            return teamwork.call(params, codex_home())
+            args = params.get("arguments")
+            if (params["name"] == "orbit_team_start" and isinstance(args, dict)
+                    and "activation" in args and not coordinator_root(params)):
+                return {"isError": True, "content": [{"type": "text", "text":
+                        "A verified current conversation is required to bind a Coordinator."}]}
+            result = teamwork.call(params, codex_home())
+            if params["name"] == "orbit_task_set" and not result.get("isError"):
+                sessions.task_changed(**result["structuredContent"])
+            return result
+        if any(tool["name"] == params.get("name") for tool in sessions.tools()):
+            return sessions.call(params, codex_home())
         return call_tool(params)
     if method == "resources/list":
         return {"resources": [{"uri": URI, "name": "Orbit", "mimeType": MIME}]}
@@ -286,7 +324,10 @@ def main():
     parser.add_argument("--include-profiles", action="store_true", help="Embed complete profile files in a private snapshot")
     args = parser.parse_args()
     if args.stdio:
-        return stdio()
+        try:
+            return stdio()
+        finally:
+            sessions.close()
     try:
         data = collect(args.project, args.thread, args.include_profiles)
         page = document(data)

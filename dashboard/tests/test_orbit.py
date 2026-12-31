@@ -32,6 +32,8 @@ class OrbitTests(unittest.TestCase):
         (self.home / "sessions").mkdir()
         self.package = shutil.copytree(PLUGIN, self.home / "installed plugin")
         self.env = dict(os.environ, CODEX_HOME=tmp.name, CODEX_THREAD_ID=MAIN, ORBIT_LIBRARY=str(ROOT))
+        self.env.pop("ORBIT_SESSIONS", None)
+        self.env.pop("ORBIT_SESSION_LIMIT", None)
         with closing(sqlite3.connect(self.home / "state_5.sqlite")) as db, db:
             db.execute("""CREATE TABLE threads(id, cwd, name, agent_role, agent_nickname, model, reasoning_effort,
                         created_at_ms, updated_at_ms, rollout_path, thread_source, archived, first_user_message)""")
@@ -122,12 +124,85 @@ class OrbitTests(unittest.TestCase):
         _, tools, _, _, data = self.call()
         flags = {t["name"]: t["annotations"]["readOnlyHint"] for t in tools["tools"]}
         self.assertEqual({name for name, readonly in flags.items() if readonly},
-                         {"orbit_get_dashboard", "orbit_open_panel", "orbit_team_read", "orbit_agent_context"})
+                         {"orbit_get_dashboard", "orbit_open_panel", "orbit_team_read", "orbit_agent_context",
+                          "orbit_session_read", "orbit_session_list"})
         self.assertEqual({name for name, readonly in flags.items() if not readonly},
                          {"orbit_team_start", "orbit_task_set", "orbit_decision_add",
-                          "orbit_reserve", "orbit_release"})
+                          "orbit_reserve", "orbit_release", "orbit_session_start", "orbit_session_send",
+                          "orbit_session_stop", "orbit_session_relay", "orbit_coordinator", "orbit_settings_save"})
+        save = next(t for t in tools["tools"] if t["name"] == "orbit_settings_save")
+        self.assertEqual(save["_meta"]["ui"]["visibility"], ["app"])
         self.assertEqual(data["_meta"]["orbit"]["sessions"][0]["tasks"], [])
         self.assertFalse((self.home / "orbit").exists())
+
+    def test_live_delegation_save_persists_without_applying_or_exporting(self):
+        initial = self.tool("orbit_coordinator", dict(action="init", request_id="review",
+                            label="Confidential review"), threadId=MAIN)["structuredContent"]
+        self.assertTrue(initial["runtime"]["sessions_enabled"])
+        self.assertEqual((initial["runtime"]["limit"], initial["runtime"]["process_active"]), (3, 0))
+        target = dict(activation=initial["activation"], revision=initial["revision"])
+        self.tool("orbit_coordinator", dict(action="confirm", **target), threadId=MAIN)
+        team = self.tool("orbit_team_start", {"activation": target["activation"]}, threadId=MAIN)["structuredContent"]
+        settings = initial["settings"]
+        settings["limits"]["workers"] = 4
+        saved = self.tool("orbit_settings_save", dict(thread=MAIN, settings=settings, **target), threadId=MAIN)
+        self.assertNotIn("Confidential review", json.dumps(saved["content"]))
+        self.assertNotIn("structuredContent", saved)
+        self.assertEqual(saved["_meta"]["delegation"]["current"], target["activation"])
+        # Every call uses a fresh stdio process.
+        dashboard = self.tool("orbit_open_panel", {}, threadId=MAIN)
+        self.assertNotIn(team["team"], json.dumps(dashboard))
+        self.assertNotIn(target["activation"], json.dumps(dashboard["structuredContent"]))
+        panel = dashboard["_meta"]["orbit"]["sessions"][0]["delegation"]
+        self.assertTrue(panel["editable"])
+        record, = panel["items"]
+        self.assertEqual(record["settings"]["limits"]["workers"], 4)
+        self.assertEqual((record["revision"], record["applied_revision"]), (2, 1))
+        self.assertIsNone(record["applied"]["limits"]["workers"])
+        path = self.home / "private-settings.html"
+        self.invoke("--project", str(self.project), "--snapshot", str(path))
+        snapshot = path.read_text(encoding="utf-8")
+        self.assertNotIn("Confidential review", snapshot)
+        self.assertNotIn(target["activation"], snapshot)
+        self.assertNotIn(team["team"], snapshot)
+
+    def test_delegation_requires_verified_root_and_exact_save_target(self):
+        def dispatch(name, args, caller=MAIN):
+            return orbit.dispatch("tools/call", {"name": name, "arguments": args, "_meta": {"threadId": caller}})
+
+        with patch.dict(os.environ, CODEX_HOME=str(self.home), CODEX_THREAD_ID=MAIN):
+            init = dict(action="init", request_id="first")
+            for caller in (LEAD, OTHER, "invalid"):
+                self.assertTrue(dispatch("orbit_coordinator", init, caller)["isError"])
+            self.assertTrue(dispatch("orbit_coordinator", dict(init, thread=OTHER))["isError"])
+            with patch.dict(os.environ, CODEX_THREAD_ID=LEAD):
+                self.assertTrue(dispatch("orbit_coordinator", init, LEAD)["isError"])
+            record = dispatch("orbit_coordinator", init)["structuredContent"]
+            target = dict(thread=MAIN, activation=record["activation"], revision=1, settings=record["settings"])
+            for change in (dict(thread=OTHER), dict(revision=True), dict(activation="unknown"),
+                           dict(settings={"version": 1, "tools": ["all"]}), dict(action="confirm")):
+                with self.subTest(change=change):
+                    self.assertTrue(dispatch("orbit_settings_save", target | change)["isError"])
+            self.assertTrue(dispatch("orbit_settings_save", target, OTHER)["isError"])
+            unchanged = dispatch("orbit_coordinator", dict(action="read"))["structuredContent"]
+            self.assertEqual(unchanged["revision"], 1)
+            self.assertFalse(unchanged["confirmed"])
+            self.assertNotIn("isError", dispatch("orbit_settings_save", target))
+            self.assertTrue(dispatch("orbit_settings_save", target)["isError"])
+            self.assertFalse(dispatch("orbit_coordinator", dict(action="read"))["structuredContent"]["confirmed"])
+            with patch.dict(os.environ, ORBIT_SESSIONS="0"), patch("session_sdk.runtime_issue") as probe:
+                runtime = dispatch("orbit_coordinator", dict(action="read"))["structuredContent"]["runtime"]
+                self.assertFalse(runtime["sessions_enabled"])
+                self.assertIn("ORBIT_SESSIONS=0", runtime["runtime_issue"])
+                probe.assert_not_called()
+
+    def test_session_list_reports_default_and_environment_limit(self):
+        team = self.tool("orbit_team_start", {}, threadId=MAIN)["structuredContent"]["team"]
+        for configured, expected in ((None, 3), ("1", 1)):
+            if configured:
+                self.env["ORBIT_SESSION_LIMIT"] = configured
+            listing = self.tool("orbit_session_list", {"team": team}, threadId=MAIN)["structuredContent"]
+            self.assertEqual((listing["limit"], listing["active"]), (expected, 0))
 
     def test_panel_context_only_reads_the_selected_subagents_public_messages(self):
         tool = next(t for t in self.call()[1]["tools"] if t["name"] == "orbit_agent_context")

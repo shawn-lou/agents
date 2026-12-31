@@ -483,7 +483,9 @@ function teamBoard() {
   </div>${board.tab === 'team' && selected.agents.length ? teamTools() : ''}</div>`;
   let contents;
   if (board.tab === 'messages') contents = messagesPanel(list);
-  else if (board.tab === 'tasks') contents = tasksPanel(selected, tasks);
+  else if (board.tab === 'tasks') contents = (embedded && selected.delegation ?
+    '<h2>Latest team</h2><p>Tasks follow the latest team in this conversation, regardless of the Coordinator selected in Team.</p>' : '') +
+    tasksPanel(selected, tasks);
   else if (board.tab === 'usage') contents = usagePanel(list);
   else {
     const view = teamVisibility(selected.agents);
@@ -493,7 +495,8 @@ function teamBoard() {
       </div>${messageList(list, true)}`;
   }
   const attention = board.tab === 'team' || board.tab === 'tasks' ? attentionPanel(selected, tasks) : '';
-  return `<section id="board" aria-label="Session team">${tabs}${attention}${contents}</section>`;
+  const settings = embedded && board.tab === 'team' && selected.delegation ? delegationPanel(selected) : '';
+  return `<section id="board" aria-label="Session team">${tabs}${attention}${settings}${contents}</section>`;
 }
 
 function updateBoard(control) {

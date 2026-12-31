@@ -1,6 +1,6 @@
-"""Local Orbit assignments. Only explicit team starts create persistent state."""
+"""Local Orbit assignments and optional links to confirmed Coordinators."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 import json
 import os
 from pathlib import Path
@@ -8,7 +8,6 @@ import re
 import sqlite3
 import time
 import unicodedata
-from uuid import uuid4
 
 from collector import read_only, thread_id
 
@@ -39,8 +38,8 @@ def tool(name, description, properties, optional=()):
 
 TOOLS = [
     tool("orbit_team_start", "Start a new local team only for explicitly requested coordination. "
-         "Defaults to the calling thread. Share the team ID only with this team.",
-         {"thread": string(36, format="uuid")}, ("thread",)),
+         "Pass the current confirmed activation when present. Share the team ID only with this team.",
+         {"thread": string(36, format="uuid"), "activation": TEAM}, ("thread", "activation")),
     tool("orbit_team_read", "Read this team's assignments, decisions and active reservations.", {}),
     tool("orbit_task_set", "Create a task or supply its current revision to update it. "
          "Use the owner's full agent path. Running and done require completed dependencies.",
@@ -76,22 +75,14 @@ def database(home):
     return Path(home) / "orbit" / "teamwork.db"
 
 
-def start(home, params, args):
-    meta = params.get("_meta") or {}
-    if not isinstance(meta, dict):
-        raise ValueError("Invalid thread metadata.")
-    source = meta.get("threadId") or os.environ.get("CODEX_THREAD_ID")
-    requested = args.get("thread")
-    thread = thread_id(requested or source)
-    if (requested or source) and not thread:
-        raise ValueError("Expected a Codex thread UUID.")
-    if source and thread_id(source) != thread:
-        raise ValueError("Use the current thread for the new team.")
+@contextmanager
+def writer(home):
+    """Bootstrap both legacy and Coordinator databases under one write lock."""
     path = database(home)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
-    team = uuid4().hex
     with closing(sqlite3.connect(path)) as db, db:
+        db.row_factory = sqlite3.Row
         db.executescript("""
             BEGIN IMMEDIATE;
             CREATE TABLE IF NOT EXISTS teams (team TEXT PRIMARY KEY, thread TEXT);
@@ -101,7 +92,29 @@ def start(home, params, args):
             CREATE TABLE IF NOT EXISTS reservations (
                 team TEXT, owner TEXT, path TEXT, expires INTEGER, PRIMARY KEY (team,path));
         """)
-        db.execute("INSERT INTO teams VALUES (?,?)", (team, thread))
+        yield db
+
+
+def start(home, params, args):
+    import coordinators
+
+    meta = params.get("_meta", {})
+    if not isinstance(meta, dict):
+        raise ValueError("Invalid thread metadata.")
+    environment = os.environ.get("CODEX_THREAD_ID")
+    source = meta.get("threadId") or environment
+    requested = args.get("thread")
+    thread = thread_id(requested or source)
+    if (requested or source) and not thread:
+        raise ValueError("Expected a Codex thread UUID.")
+    if source and thread_id(source) != thread:
+        raise ValueError("Use the current thread for the new team.")
+    activation = args.get("activation")
+    if activation and (not source or (environment and thread_id(environment) != thread)):
+        raise ValueError("A Coordinator needs a consistent current thread ID from the host.")
+    with writer(home) as db:
+        team = coordinators.bind(db, thread, activation)
+        db.execute("INSERT OR IGNORE INTO teams VALUES (?,?)", (team, thread))
     return {"team": team, "thread": thread}
 
 
@@ -215,6 +228,8 @@ def execute(params, home):
             raise ValueError("Unknown Orbit team.")
         now = time.time()
         if reading:
+            import coordinators
+
             result = {
                 "tasks": tasks(db, team),
                 "decisions": [dict(r) for r in db.execute(
@@ -222,6 +237,9 @@ def execute(params, home):
                 "reservations": [dict(r) for r in db.execute(
                     "SELECT owner,path,expires FROM reservations WHERE team=? AND expires>?", (team, now))],
             }
+            coordinator = coordinators.team_details(db, team)
+            if coordinator:
+                result["coordinator"] = coordinator
         elif name == "orbit_task_set":
             result = set_task(db, team, args)
         elif name == "orbit_decision_add":
