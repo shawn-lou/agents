@@ -59,6 +59,8 @@ The plugin package contains no desktop artwork. Only the UI resource and generat
 
 The Team tab leads with the organization. A narrow Codex panel starts with the indented list. A wide panel uses a top-down tree with siblings side by side. Both layouts share the same agent IDs and preserve expanded nodes while switching. Messages and Usage can span all included sessions in the project. Instance IDs separate agents with the same role. The activity chart and recent session list below the team honor a separate time range.
 
+Click a subagent to read its progress and replies in the same Orbit panel. The Team view stays mounted underneath. The app-only `orbit_agent_context` tool verifies that the agent belongs to the selected session, then returns up to 40 visible agent messages per page in UI metadata. The view excludes prompts, internal reasoning and raw tool outputs. Refresh checks for new replies every ten seconds while visible. Loading earlier updates pauses polling until manual refresh. Returning to Team clears the messages. Static snapshots and demo nodes only expand details.
+
 ## Verification
 
 Test plugin discovery, skill loading, stdio initialization, tool calls and resource reads in an isolated Codex home. Exercise the resource in an MCP Apps host or a test bridge. Verify the private snapshot independently in a local browser. Include missing usage, no thread match, a nested team, cross-session recipients, malformed trailing tokens, retained expanded nodes and unavailable history. Record host-specific rendering limitations separately from protocol tests.

@@ -5,12 +5,31 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-function loadBoard(icons = {}) {
+function loadBoard(icons = {}, live = false) {
   const source = ['activity.js', 'demo.js', 'icons.js', 'team.js']
     .map(file => fs.readFileSync(path.join(__dirname, '..', file === 'demo.js' ? '.' : 'plugin/ui', file), 'utf8')).join('\n');
   return vm.runInNewContext(source + '\n({board, sessions, teamTree, teamVisibility, teamFilter, teamLayout, treeScale, messageList, usagePanel, tokens})',
-    {html: String, url: String, document: {getElementById: () => ({textContent: JSON.stringify(icons)})}});
+    {embedded:live, html: String, url: String, document: {getElementById: () => ({textContent: JSON.stringify(icons)})}});
 }
+
+test('only live subagents open in the panel, including compact ancestors', () => {
+  const [id, parent, child] = [1, 2, 3].map(n => '00000000-0000-0000-0000-00000000000'+n);
+  const session = {id, messages: [], agents: [
+    {id, parentId:null, name:'Coordinator'},
+    {id:parent, parentId:id, name:'Sam', status:'completed'},
+    {id:child, parentId:parent, name:'Sam', status:'working'},
+  ]};
+  const {teamTree} = loadBoard({}, true);
+  const tree = teamTree(session);
+  assert.ok(tree.includes('data-agent="'+parent+'"'));
+  assert.ok(tree.includes('data-agent="'+child+'"'));
+  assert.ok(!tree.includes('data-agent="'+id+'"'));
+  assert.doesNotMatch(tree, /codex:\/\//);
+  assert.match(tree, /node-toggle/);
+  assert.doesNotMatch(loadBoard().teamTree(session), /agent-thread/);
+  session.agents[2].id = 'new?prompt=x';
+  assert.doesNotMatch(teamTree(session), /data-agent="new/);
+});
 
 test('inactive filtering keeps the root and the reporting path to an active worker', () => {
   const {teamTree, teamVisibility} = loadBoard();

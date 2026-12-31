@@ -167,6 +167,35 @@ test('hidden tabs and offscreen embeds pause, and open menus are not replaced', 
   assert.equal(h.calls.length, 3);
 });
 
+test('agent context stays in the panel, ignores late replies and resumes Team refresh', () => {
+  const h = fixture('mcp', true);
+  const pane = {showModal() {}, replaceChildren() {}, querySelector: key => h.dom[key] ??= {children:[]}};
+  h.dom['#agent-view'] = pane;
+  h.page.teamScope = () => ({selected:{id:'current', agents:[{id:'child', parentId:'current', name:'Sam'}]}});
+  h.page.icon = () => '';
+  h.page.html = value => String(value).replaceAll('<', '&lt;');
+  h.advance(10000);
+  const target = {session:'current', agent:'child'};
+  h.page.openAgent({dataset:target});
+  h.reply(h.calls[0].id);
+  assert.equal(h.calls[1].params.name, 'orbit_agent_context');
+  assert.equal(h.calls[1].params.arguments.agent, 'child');
+  const reply = id => h.deliver({id, result:{_meta:{agentContext:{...target,
+    messages:[{at:100, phase:'final_answer', text:'<b>sample</b>'}]}}}});
+  reply(h.calls[1].id);
+  assert.match(h.dom['.agent-entries'].innerHTML, /&lt;b>sample/);
+  h.advance(10000);
+  assert.equal(h.calls[2].params.name, 'orbit_agent_context');
+  pane.onclose();
+  h.page.openAgent({dataset:target});
+  h.dom['.agent-entries'].innerHTML = '';
+  reply(h.calls[2].id);
+  assert.equal(h.dom['.agent-entries'].innerHTML, '');
+  pane.onclose();
+  h.advance(10000);
+  assert.equal(h.calls.at(-1).params.name, 'orbit_get_dashboard');
+});
+
 test('files and demo views never schedule MCP tool calls', () => {
   for (const mode of ['demo', 'snapshot']) {
     const h = fixture(mode);

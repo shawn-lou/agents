@@ -9,11 +9,15 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 from uuid import UUID
 
 PLUGIN = Path(__file__).resolve().parents[1] / "plugin"
 ROOT = PLUGIN.parents[1]
+sys.path.insert(0, str(PLUGIN))
+import orbit
+
 MAIN, LEAD, WORKER, OTHER = [str(UUID(int=i)) for i in range(1, 5)]
 
 
@@ -96,11 +100,56 @@ class OrbitTests(unittest.TestCase):
         _, tools, _, _, data = self.call()
         flags = {t["name"]: t["annotations"]["readOnlyHint"] for t in tools["tools"]}
         self.assertEqual({name for name, readonly in flags.items() if readonly},
-                         {"orbit_get_dashboard", "orbit_open_panel", "orbit_team_read"})
+                         {"orbit_get_dashboard", "orbit_open_panel", "orbit_team_read", "orbit_agent_context"})
         self.assertEqual({name for name, readonly in flags.items() if not readonly},
-                         {"orbit_team_start", "orbit_task_set", "orbit_decision_add", "orbit_reserve", "orbit_release"})
+                         {"orbit_team_start", "orbit_task_set", "orbit_decision_add",
+                          "orbit_reserve", "orbit_release"})
         self.assertEqual(data["_meta"]["orbit"]["sessions"][0]["tasks"], [])
         self.assertFalse((self.home / "orbit").exists())
+
+    def test_panel_context_only_reads_the_selected_subagents_public_messages(self):
+        tool = next(t for t in self.call()[1]["tools"] if t["name"] == "orbit_agent_context")
+        self.assertEqual(tool["_meta"]["ui"]["visibility"], ["app"])
+        def read(session, agent, **extra):
+            return orbit.dispatch("tools/call", {"name": tool["name"], "arguments": {
+                "session": session, "agent": agent, **extra}})
+
+        with sqlite3.connect(self.home / "thread_history_1.sqlite") as db:
+            for target, kind, phase, text in [
+                (MAIN, "agentMessage", "final_answer", "PRIVATE-PARENT"),
+                (LEAD, "agentMessage", "commentary", "PRIVATE-OTHER"),
+                (WORKER, "reasoning", "commentary", "PRIVATE-REASONING"),
+                (WORKER, "agentMessage", "analysis", "PRIVATE-INTERNAL"),
+                (WORKER, "agentMessage", "commentary", "Reviewing"),
+                (WORKER, "agentMessage", "final_answer", "Reviewed"),
+            ]:
+                db.execute("INSERT INTO thread_items VALUES (?,?,2000,2100,?)",
+                           (target, kind, json.dumps({"phase": phase, "text": text})))
+        self.call()
+        result = self.tool("orbit_agent_context", {"session": MAIN, "agent": WORKER})
+        self.assertNotIn("PRIVATE-", json.dumps(result))
+        self.assertNotIn("Reviewed", json.dumps(result["content"]))
+        self.assertEqual([m["text"] for m in result["_meta"]["agentContext"]["messages"]], ["Reviewing", "Reviewed"])
+        with patch.object(orbit, "codex_home", return_value=self.home):
+            for invalid in (MAIN, "new", WORKER + "?prompt=x"):
+                with self.assertRaises(ValueError):
+                    read(MAIN, invalid)
+            self.assertTrue(read(OTHER, WORKER)["isError"])
+            self.assertTrue(read(MAIN, OTHER)["isError"])
+            with self.assertRaises(ValueError):
+                read(MAIN, WORKER, before=-1)
+        self.assertFalse((self.home / "orbit").exists())
+
+    def test_agent_context_pages(self):
+        with sqlite3.connect(self.home / "thread_history_1.sqlite") as db:
+            db.executemany("INSERT INTO thread_items VALUES (?, 'agentMessage', ?, NULL, ?)",
+                           [(WORKER, n, json.dumps({"phase":"commentary", "text":str(n)})) for n in range(42)])
+        args = {"session": MAIN, "agent": WORKER}
+        page = self.tool("orbit_agent_context", args)["_meta"]["agentContext"]
+        self.assertEqual([m["at"] for m in page["messages"]], list(range(2, 42)))
+        older = self.tool("orbit_agent_context", dict(args, before=page["before"]))["_meta"]["agentContext"]
+        self.assertEqual([m["at"] for m in older["messages"]], [0, 1])
+        self.assertIsNone(older["before"])
 
     def test_unreadable_task_store_does_not_break_dashboard(self):
         folder = self.home / "orbit"

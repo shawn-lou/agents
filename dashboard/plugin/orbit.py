@@ -49,8 +49,68 @@ PANEL = {
 }
 
 
+AGENT_CONTEXT = {
+    "name": "orbit_agent_context", "title": "View subagent activity",
+    "description": "Read a selected subagent's visible updates and results inside Orbit.",
+    "inputSchema": {
+        "type": "object", "additionalProperties": False, "required": ["session", "agent"],
+        "properties": {
+            "session": {"type": "string", "format": "uuid"},
+            "agent": {"type": "string", "format": "uuid"},
+            "before": {"type": "integer", "minimum": 1},
+        },
+    },
+    "annotations": TOOL["annotations"],
+    "_meta": {"ui": {"visibility": ["app"]}},
+}
+
+
 def codex_home():
     return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+
+def agent_context(args):
+    """Read only public agent updates after checking membership in the selected session."""
+    if not isinstance(args, dict) or set(args) - {"session", "agent", "before"}:
+        raise ValueError("Expected a session and subagent")
+    before = args.get("before", 2**63 - 1)
+    if type(before) is not int or not 0 < before < 2**63:
+        raise ValueError("Invalid message cursor")
+    session, agent = thread_id(args.get("session")), thread_id(args.get("agent"))
+    if not session or not agent or session == agent:
+        raise ValueError("Invalid thread selection")
+    try:
+        with closing(read_only(codex_home() / "state_5.sqlite")) as db:
+            found = db.execute("""
+                WITH RECURSIVE tree(id) AS (
+                    SELECT id FROM threads WHERE id=? AND thread_source='user' AND archived=0
+                    UNION
+                    SELECT t.id FROM tree
+                    JOIN thread_spawn_edges e ON e.parent_thread_id=tree.id
+                    JOIN threads t ON t.id=e.child_thread_id WHERE t.thread_source='subagent'
+                )
+                SELECT 1 FROM tree WHERE id=?
+            """, (session, agent)).fetchone()
+        if not found:
+            return {"isError": True, "content": [{"type": "text", "text": "Subagent unavailable in this session."}]}
+        with closing(read_only(codex_home() / "thread_history_1.sqlite")) as history:
+            rows = history.execute("""
+                SELECT rowid, created_at_ms, json_extract(item_json, '$.phase') AS phase,
+                       json_extract(item_json, '$.text') AS body
+                FROM thread_items
+                WHERE thread_id=? AND rowid < ? AND item_type='agentMessage'
+                  AND json_valid(item_json) AND json_type(item_json, '$.text')='text'
+                  AND json_extract(item_json, '$.phase') IN ('commentary', 'final_answer')
+                ORDER BY rowid DESC LIMIT 41
+            """, (agent, before)).fetchall()
+    except (OSError, sqlite3.Error):
+        return {"isError": True, "content": [{"type": "text", "text": "Agent history unavailable."}]}
+    page = rows[:40]
+    messages = [{"at": row["created_at_ms"], "phase": row["phase"], "text": row["body"]}
+                for row in reversed(page)]
+    return {"content": [{"type": "text", "text": "Subagent view loaded."}],
+            "_meta": {"agentContext": {"session": session, "agent": agent, "messages": messages,
+                                       "before": page[-1]["rowid"] if len(rows) > len(page) else None}}}
 
 
 def panel_scope(params):
@@ -112,6 +172,7 @@ def document(data=None):
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header id="shell"></header><main id="main" tabindex="-1"></main>
+<dialog id="agent-view" aria-label="Subagent activity"></dialog>
 <aside id="popover" hidden></aside><dialog id="dialog"></dialog><div role="status" id="notice"></div>
 <script type="application/json" id="orbit-data">{payload}</script>
 <script type="application/json" id="orbit-avatars">{json.dumps(avatar_images(data))}</script>
@@ -171,8 +232,10 @@ def dispatch(method, params):
     if method == "ping":
         return {}
     if method == "tools/list":
-        return {"tools": [TOOL, PANEL, *teamwork.TOOLS]}
+        return {"tools": [TOOL, PANEL, AGENT_CONTEXT, *teamwork.TOOLS]}
     if method == "tools/call":
+        if params.get("name") == AGENT_CONTEXT["name"]:
+            return agent_context(params.get("arguments"))
         if any(tool["name"] == params.get("name") for tool in teamwork.TOOLS):
             return teamwork.call(params, codex_home())
         return call_tool(params)

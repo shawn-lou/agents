@@ -168,6 +168,8 @@ function teamFilter({working, unknown, inactive}) {
   </div>`;
 }
 
+const threadIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
 function teamTree(session, view = teamVisibility(session.agents)) {
   const {messages} = session;
   const agents = session.agents.filter(a => view.visible.has(a.id) || view.ancestors.has(a.id));
@@ -185,20 +187,26 @@ function teamTree(session, view = teamVisibility(session.agents)) {
     const branch = reports.length ? `<ul>${reports.map(child => node(child)).join('')}</ul>` : '';
     const marker = `<span class="node-marker">${agentIcon(agent, icon(agent.parentId === null || reports.length ? 'GitBranch' : 'Bot', 15))}</span>`;
     const address = agent.agentPath ? `<code class="agent-path">${html(agent.agentPath)}</code>` : '';
+    const canOpen = agent.parentId !== null && threadIdPattern.test(agent.id) && threadIdPattern.test(session.id)
+      && typeof embedded !== 'undefined' && embedded;
+    const name = html(agent.name);
+    const label = canOpen ? `<button class="agent-thread" data-action="agent"
+      data-session="${session.id}" data-agent="${agent.id}" title="View activity in Orbit"
+      aria-label="View ${name} in Orbit">${name}</button>` : name;
     if (view.ancestors.has(agent.id)) {
-      return `<li><div class="node ancestor" title="Reporting path to a visible subagent">
-        ${marker}<b>${html(agent.name)}</b>${statusTag(agent)}${address}</div>${branch}</li>`;
+      return `<li><div class="node ancestor" data-id="${html(agent.id)}" title="Reporting path to a visible subagent">
+        ${marker}<b>${label}</b>${statusTag(agent)}${address}</div>${branch}</li>`;
     }
     const total = tokens(agent);
     const sent = messages.filter(m => m.from === agent.id).length;
     const received = messages.filter(m => m.to === agent.id).length;
     return `<li>
       <details class="node" data-id="${html(agent.id)}">
-        <summary>
+        <summary aria-label="Toggle details for ${name}">
           ${marker}
           <span class="node-body">
             <span class="node-name">
-              <span class="node-title"><b>${html(agent.name)}</b>${icon('ChevronDown', 13)}</span>
+              <span class="node-title"><b>${label}</b><span class="node-toggle" title="Toggle details">${icon('ChevronDown', 13)}</span></span>
               <span class="node-meta">${statusTag(agent)}
                 <small>${total === null ? 'Tokens unavailable' : shortNumber.format(total) + ' tokens'}</small>
               </span>

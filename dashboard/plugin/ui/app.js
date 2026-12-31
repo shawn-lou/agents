@@ -286,7 +286,7 @@ function menuContent(kind) {
     <p>${source.status === 'Stale' ? 'Showing the last successful reading. Retrying automatically.' :
       source.status === 'Partial' ? source.partialReason :
       embedded ? 'Checks every 10 seconds while visible.' : 'Run Orbit again for a new snapshot.'}</p>
-    <p>Coordinator labels the main thread by convention. Context is estimated from the last request. Message bodies stay private.</p>`;
+    <p>Coordinator labels the main thread by convention. Context is estimated from the last request. Select a subagent to view its updates here.</p>`;
   if (kind === 'snapshot') return `<h3>Demo snapshot</h3><p>Dec 30, 2026 · 18:00</p>
     <p>Teams, models, effort, context, token counts, messages and activity are illustrative. No Codex conversations are connected.</p>`;
   return '';
@@ -441,6 +441,10 @@ function go(page) {
 
 function act(button) {
   const {action, option, menu, metric, actor, format} = button.dataset;
+  if (action === 'agent') return openAgent(button);
+  if (action === 'agent-back') return $('#agent-view').close();
+  if (action === 'agent-refresh') return readAgent();
+  if (action === 'agent-older') return readAgent(viewer.before);
   if (menu) return openMenu(button, button.matches(':focus-visible'));
   if (button.dataset.layout || button.dataset.zoom) return layoutTeam(button);
   if (button.dataset.board || button.dataset.boardSelect) return updateBoard(button);
@@ -499,6 +503,7 @@ document.addEventListener('click', e => {
 });
 
 document.addEventListener('keydown', e => {
+  if (viewer) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     if (!$('#dialog').open) openSearch();
@@ -592,6 +597,80 @@ function unavailable() {
 
 // MCP Apps communicates with the embedding host. A snapshot has no bridge.
 let requestId = 0;
+let viewer;
+
+function openAgent(button) {
+  if (viewer || !embedded) return;
+  const {session, agent} = button.dataset;
+  const selected = teamScope().selected;
+  const member = selected?.agents.find(a => a.id === agent && a.parentId !== null);
+  if (!member || selected.id !== session) return;
+  const pane = $('#agent-view');
+  viewer = {session, agent, pane};
+  pane.innerHTML = `<header>
+    <button class="view-link" data-action="agent-back" autofocus>${icon('ChevronRight', 15)} Team</button>
+    <b>${html(member.name)}</b>
+    <button class="square" data-action="agent-refresh" title="Refresh updates" aria-label="Refresh updates">${icon('Refresh',16)}</button>
+  </header>
+  <section class="agent-feed">
+    <code class="agent-path">${html(member.agentPath || member.id)}</code>
+    <p role="status">Loading updates…</p>
+    <button class="view-link" data-action="agent-older" hidden>Show earlier updates</button>
+    <div class="agent-entries"></div>
+  </section>`;
+  pane.onclose = () => {
+    clearTimeout(viewer.timer);
+    viewer = null;
+    pane.replaceChildren();
+    scheduleRefresh();
+  };
+  pane.showModal();
+  readAgent();
+}
+
+function readAgent(before) {
+  if (!viewer || viewer.request) return;
+  const {session, agent, pane} = viewer;
+  clearTimeout(viewer.timer);
+  const id = ++requestId;
+  viewer.request = {id, before};
+  pane.querySelector('[data-action="agent-refresh"]').disabled = true;
+  viewer.timer = setTimeout(() => finishAgentRead(null), 10000);
+  window.parent.postMessage({jsonrpc:'2.0', id, method:'tools/call',
+    params:{name:'orbit_agent_context', arguments:before ? {session, agent, before} : {session, agent}}}, '*');
+}
+
+function finishAgentRead(data) {
+  const {session, agent, pane, request} = viewer;
+  clearTimeout(viewer.timer);
+  viewer.request = null;
+  pane.querySelector('[data-action="agent-refresh"]').disabled = false;
+  const status = pane.querySelector('[role="status"]');
+  const entries = pane.querySelector('.agent-entries');
+  const feed = pane.querySelector('.agent-feed');
+  if (data?.session !== session || data.agent !== agent || !Array.isArray(data.messages)) {
+    status.textContent = 'Could not load updates. Try refreshing.';
+  } else {
+    const rows = data.messages.map(m => `<article>
+      <small>${m.phase === 'final_answer' ? 'Reply' : 'Progress'} · ${html(new Date(m.at).toLocaleString())}</small>
+      <div>${html(m.text)}</div></article>`).join('');
+    const height = feed.scrollHeight;
+    const follow = !entries.children.length || height - feed.clientHeight - feed.scrollTop < 32;
+    if (request.before) entries.insertAdjacentHTML('afterbegin', rows);
+    else if (viewer.latest !== rows) entries.innerHTML = rows;
+    viewer.latest = request.before ? null : rows;
+    viewer.before = data.before;
+    pane.querySelector('[data-action="agent-older"]').hidden = !data.before;
+    status.textContent = entries.children.length ? '' : 'No visible updates from this agent yet.';
+    if (request.before) feed.scrollTop += feed.scrollHeight - height;
+    else if (follow) feed.scrollTop = feed.scrollHeight;
+    if (request.before) return; // Keep older messages in view until a manual refresh.
+  }
+  viewer.timer = setTimeout(() => {
+    if (!document.hidden && inView) readAgent();
+  }, refreshMs);
+}
+
 let pending;
 let initialized = false;
 const refreshMs = 10000;
@@ -599,7 +678,7 @@ let refreshTimer;
 let inView = true;
 
 function interacting() {
-  return $('#dialog').open || !$('#popover').hidden || $('.plot:focus-visible') ||
+  return Boolean(viewer) || $('#dialog').open || !$('#popover').hidden || $('.plot:focus-visible') ||
     document.activeElement?.matches(':is(input, textarea, select:open)');
 }
 
@@ -614,6 +693,10 @@ function scheduleRefresh(delay = refreshMs) {
 }
 
 function visibilityChanged() {
+  if (viewer) {
+    if (!document.hidden && inView && viewer.latest !== null) readAgent();
+    return;
+  }
   const age = Math.max(0, Date.now() - source.observed);
   scheduleRefresh(Math.max(0, refreshMs - age));
 }
@@ -664,6 +747,9 @@ function startBridge() {
   window.addEventListener('message', event => {
     const rpc = event.data;
     if (event.source !== window.parent || rpc?.jsonrpc !== '2.0') return;
+    if (viewer?.request && rpc.id === viewer.request.id && !rpc.method) {
+      return finishAgentRead(rpc.result?._meta?.agentContext);
+    }
     let result, scope;
     if (rpc.method === 'ui/notifications/tool-result') {
       // Host notifications have no request ID. Only use one to bootstrap the view.

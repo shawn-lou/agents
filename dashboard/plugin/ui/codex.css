@@ -362,6 +362,11 @@ body:has(.sample[data-status="Stale"]) .agent-status.working { color: var(--mute
 [data-layout="list"] .node:has(+ ul)::before { content: ""; position: absolute; left: 12px; top: 33px; bottom: 0; border-left: 1px solid var(--line); }
 .node summary { position: relative; display: flex; gap: 10px; align-items: start; padding-block: 9px; cursor: pointer; list-style: none; }
 .node summary::-webkit-details-marker { display: none; }
+.agent-thread::after { content: ""; position: absolute; inset: 0; z-index: 1; border-radius: 6px; }
+.agent-thread:is(:hover,:focus-visible) { color: var(--link); text-decoration: underline; }
+.agent-thread:focus-visible::after { outline: 2px solid var(--link); }
+.node-toggle { position: relative; z-index: 1; flex: none; padding: 5px; margin-block: -5px; border-radius: 5px; }
+.node-toggle:hover { background: var(--selected); }
 .node-marker {
   display: grid; place-items: center; width: 25px; height: 25px; flex: none;
   border: 1px solid var(--border); background: var(--surface); border-radius: 50%; color: var(--secondary);
@@ -543,3 +548,23 @@ body:has(#board) { max-width: 1320px; }
   .board-tabs { column-gap: 10px; }
   .board-tabs small { display: none; }
 }
+
+/* Keep the Team view mounted beneath this panel-local conversation. */
+.agent-thread { font: inherit; text-align: left; overflow-wrap: anywhere; }
+#agent-view {
+  position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
+  margin: 0; padding: 0; border: 0; color: var(--text); background: var(--canvas);
+}
+#agent-view[open] { display: flex; flex-direction: column; }
+#agent-view header {
+  display: flex; gap: 12px; align-items: center; padding: 10px var(--gutter);
+  border-bottom: 1px solid var(--border);
+}
+#agent-view header b { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#agent-view [data-action="agent-back"] svg { transform: rotate(180deg); }
+#agent-view [hidden], #agent-view [role="status"]:empty { display: none; }
+.agent-feed { overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; padding: 14px var(--gutter); }
+.agent-feed > code { display: block; margin-bottom: 12px; }
+.agent-entries article { padding-block: 14px; border-bottom: 1px solid var(--rule); }
+.agent-entries article div { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+body:has(#agent-view[open]) { overflow: hidden; }
