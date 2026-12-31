@@ -1,5 +1,6 @@
 """Exercise the packaged stdio entry point against disposable Codex-shaped data."""
 
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -31,7 +32,7 @@ class OrbitTests(unittest.TestCase):
         (self.home / "sessions").mkdir()
         self.package = shutil.copytree(PLUGIN, self.home / "installed plugin")
         self.env = dict(os.environ, CODEX_HOME=tmp.name, CODEX_THREAD_ID=MAIN, ORBIT_LIBRARY=str(ROOT))
-        with sqlite3.connect(self.home / "state_5.sqlite") as db:
+        with closing(sqlite3.connect(self.home / "state_5.sqlite")) as db, db:
             db.execute("""CREATE TABLE threads(id, cwd, name, agent_role, agent_nickname, model, reasoning_effort,
                         created_at_ms, updated_at_ms, rollout_path, thread_source, archived, first_user_message)""")
             db.execute("CREATE TABLE thread_spawn_edges(parent_thread_id,child_thread_id,status DEFAULT 'open')")
@@ -49,7 +50,7 @@ class OrbitTests(unittest.TestCase):
                             str(path), 'user' if key in (MAIN, OTHER) else 'subagent', 0, 'PRIVATE-PROMPT'))
             db.executemany("INSERT INTO thread_spawn_edges(parent_thread_id,child_thread_id) VALUES (?,?)",
                            [(MAIN, LEAD), (LEAD, WORKER)])
-        with sqlite3.connect(self.home / "thread_history_1.sqlite") as db:
+        with closing(sqlite3.connect(self.home / "thread_history_1.sqlite")) as db, db:
             db.execute("CREATE TABLE thread_turns(thread_id,started_at,completed_at,status,rollout_ordinal)")
             db.execute("CREATE TABLE thread_items(thread_id,item_type,created_at_ms,completed_at_ms,item_json)")
             for recipient, status in ((WORKER, 'completed'), (OTHER, 'completed'), (WORKER, 'failed')):
@@ -85,6 +86,27 @@ class OrbitTests(unittest.TestCase):
         self.assertEqual([x["id"] for x in replies], [0, 2, 3, 4, 5])
         return [x["result"] for x in replies]
 
+    @unittest.skipUnless(os.name == "nt", "Windows extended paths")
+    def test_windows_workspace_aliases(self):
+        child = self.project / "src"
+        child.mkdir()
+        sibling = self.home / "workspace-other"
+        sibling.mkdir()
+        extended = "\\\\?\\" + str(self.project)
+        with closing(sqlite3.connect(self.home / "state_5.sqlite")) as db, db:
+            db.execute("UPDATE threads SET cwd=? WHERE id=?", (extended + "\\src", MAIN))
+            db.execute("UPDATE threads SET cwd=? WHERE id=?", (str(sibling), OTHER))
+        dashboard = self.call(thread=MAIN)[-1]
+        panel = self.tool("orbit_open_panel", {})
+        for result in (dashboard, panel):
+            self.assertEqual(result["structuredContent"]["focus"], MAIN)
+            self.assertEqual(result["structuredContent"]["sessionCount"], 1)
+        self.assertEqual(dashboard["_meta"]["orbit"]["projects"], panel["_meta"]["orbit"]["projects"])
+        with closing(sqlite3.connect(self.home / "state_5.sqlite")) as db, db:
+            db.execute("UPDATE threads SET cwd=? WHERE id=?", (str(self.project), MAIN))
+        reverse = self.tool("orbit_get_dashboard", {"project": extended, "thread": MAIN})
+        self.assertEqual(reverse["structuredContent"]["focus"], MAIN)
+
     def test_discovery_and_ui(self):
         init, tools, resources, ui, data = self.call()
         self.assertEqual(init["protocolVersion"], "2025-11-25")
@@ -114,7 +136,7 @@ class OrbitTests(unittest.TestCase):
             return orbit.dispatch("tools/call", {"name": tool["name"], "arguments": {
                 "session": session, "agent": agent, **extra}})
 
-        with sqlite3.connect(self.home / "thread_history_1.sqlite") as db:
+        with closing(sqlite3.connect(self.home / "thread_history_1.sqlite")) as db, db:
             for target, kind, phase, text in [
                 (MAIN, "agentMessage", "final_answer", "PRIVATE-PARENT"),
                 (LEAD, "agentMessage", "commentary", "PRIVATE-OTHER"),
@@ -141,7 +163,7 @@ class OrbitTests(unittest.TestCase):
         self.assertFalse((self.home / "orbit").exists())
 
     def test_agent_context_pages(self):
-        with sqlite3.connect(self.home / "thread_history_1.sqlite") as db:
+        with closing(sqlite3.connect(self.home / "thread_history_1.sqlite")) as db, db:
             db.executemany("INSERT INTO thread_items VALUES (?, 'agentMessage', ?, NULL, ?)",
                            [(WORKER, n, json.dumps({"phase":"commentary", "text":str(n)})) for n in range(42)])
         args = {"session": MAIN, "agent": WORKER}
@@ -222,11 +244,11 @@ class OrbitTests(unittest.TestCase):
         self.assertTrue(all(a["files"]["antigravity"]["status"] == "Current" for a in data["library"]["records"]))
 
     def test_native_agent_paths_and_undirected_interactions(self):
-        with sqlite3.connect(self.home / "state_5.sqlite") as db:
+        with closing(sqlite3.connect(self.home / "state_5.sqlite")) as db, db:
             db.execute("ALTER TABLE threads ADD COLUMN agent_path TEXT")
             db.executemany("UPDATE threads SET agent_path=? WHERE id=?",
                            [("/root/api", LEAD), ("/root/api/schema", WORKER)])
-        with sqlite3.connect(self.home / "thread_history_1.sqlite") as db:
+        with closing(sqlite3.connect(self.home / "thread_history_1.sqlite")) as db, db:
             for parent, child, kind in [(MAIN, LEAD, "interacted"), (LEAD, WORKER, "interacted"),
                                         (LEAD, WORKER, "completed"), (LEAD, OTHER, "interacted")]:
                 body = {"kind": kind, "agentThreadId": child, "prompt": "PRIVATE-BODY"}
@@ -245,7 +267,7 @@ class OrbitTests(unittest.TestCase):
             return [a["status"] for a in self.call()[-1]["structuredContent"]["agents"]]
         history = self.home / "thread_history_1.sqlite"
         self.assertEqual(statuses(), ["unknown"] * 3)
-        with sqlite3.connect(history) as db:
+        with closing(sqlite3.connect(history)) as db, db:
             db.executemany("INSERT INTO thread_turns VALUES (?,?,?,?,?)", [
                 (MAIN, 2, None, "inProgress", 1),
                 (WORKER, 4, None, "inProgress", 3),
@@ -253,11 +275,11 @@ class OrbitTests(unittest.TestCase):
                 (LEAD, 1, 4, "completed", 1),
             ])
         self.assertEqual(statuses(), ["working", "completed", "working"])
-        with sqlite3.connect(history) as db:
+        with closing(sqlite3.connect(history)) as db, db:
             db.execute("UPDATE thread_turns SET completed_at=5, status='failed' WHERE thread_id=? AND rollout_ordinal=3", (WORKER,))
             db.execute("INSERT INTO thread_turns VALUES (?, 6, 7, 'interrupted', 2)", (LEAD,))
         self.assertEqual(statuses(), ["working", "interrupted", "failed"])
-        with sqlite3.connect(self.home / "state_5.sqlite") as db:
+        with closing(sqlite3.connect(self.home / "state_5.sqlite")) as db, db:
             db.execute("UPDATE thread_spawn_edges SET status='closed' WHERE child_thread_id=?", (LEAD,))
         self.assertEqual(statuses(), ["working", "closed", "failed"])
 
@@ -269,7 +291,7 @@ class OrbitTests(unittest.TestCase):
 
         def marker(kind, ms, parent=LEAD):
             body = json.dumps({"kind": kind, "agentThreadId": WORKER})
-            with sqlite3.connect(history) as db:
+            with closing(sqlite3.connect(history)) as db, db:
                 db.execute("INSERT INTO thread_items VALUES (?, 'subAgentActivity', ?, ?, ?)",
                            (parent, ms, ms, body))
 
@@ -279,15 +301,15 @@ class OrbitTests(unittest.TestCase):
         marker("interrupted", 4000, MAIN)  # The grandparent is not the direct owner.
         marker("interacted", 5000)
         self.assertEqual(status(), "completed")
-        with sqlite3.connect(history) as db:
+        with closing(sqlite3.connect(history)) as db, db:
             db.execute("INSERT INTO thread_turns VALUES (?, 1, NULL, 'inProgress', 1)", (WORKER,))
         self.assertEqual(status(), "completed")
-        with sqlite3.connect(history) as db:
+        with closing(sqlite3.connect(history)) as db, db:
             db.execute("UPDATE thread_turns SET completed_at=3, status='completed'")
         self.assertEqual(status(), "completed")
         marker("started", 4100)
         self.assertEqual(status(), "unknown")
-        with sqlite3.connect(history) as db:
+        with closing(sqlite3.connect(history)) as db, db:
             db.execute("INSERT INTO thread_turns VALUES (?, 4, NULL, 'inProgress', 2)", (WORKER,))
         self.assertEqual(status(), "working")
         marker("interrupted", 4800)
@@ -297,14 +319,14 @@ class OrbitTests(unittest.TestCase):
         self.assertEqual(status(), "interrupted")
         marker("started", 5200)
         self.assertEqual(status(), "unknown")
-        with sqlite3.connect(self.home / "state_5.sqlite") as db:
+        with closing(sqlite3.connect(self.home / "state_5.sqlite")) as db, db:
             db.execute("UPDATE thread_spawn_edges SET status='closed' WHERE child_thread_id=?", (WORKER,))
         self.assertEqual(status(), "closed")
 
     def test_legacy_status_columns_are_optional(self):
-        with sqlite3.connect(self.home / "state_5.sqlite") as db:
+        with closing(sqlite3.connect(self.home / "state_5.sqlite")) as db, db:
             db.execute("ALTER TABLE thread_spawn_edges DROP COLUMN status")
-        with sqlite3.connect(self.home / "thread_history_1.sqlite") as db:
+        with closing(sqlite3.connect(self.home / "thread_history_1.sqlite")) as db, db:
             db.execute("ALTER TABLE thread_turns DROP COLUMN rollout_ordinal")
             db.executemany("INSERT INTO thread_turns VALUES (?,?,?,?)", [
                 (LEAD, 4, None, "inProgress"), (LEAD, 1, 2, "completed"),

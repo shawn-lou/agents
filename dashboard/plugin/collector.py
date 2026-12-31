@@ -25,8 +25,41 @@ def read_only(path):
     return connection
 
 
+def workspace_path(value):
+    """Use one spelling for Win32 drive and UNC paths, leaving device paths intact."""
+    path = Path(value)
+    if os.name == "nt":
+        prefix = "\\\\?\\"
+        drive = path.drive
+        if drive.upper().startswith(prefix + "UNC\\"):
+            return Path("\\\\" + str(path)[8:])
+        if drive.startswith(prefix) and len(drive) == 6 and drive.endswith(":"):
+            return Path(str(path)[4:])
+    return path
+
+
+def workspace_filter(root, alias):
+    """Match exact directories and descendants before applying the session limit."""
+    paths = {str(root), str(alias)}
+    if os.name == "nt":
+        for path in tuple(paths):
+            if path.startswith(("\\\\?\\", "\\\\.\\")):
+                continue
+            if path.startswith("\\\\"):
+                paths.add("\\\\?\\UNC\\" + path[2:])
+            else:
+                paths.add("\\\\?\\" + path)
+    collation = " COLLATE NOCASE" if os.name == "nt" else ""
+    clause = f"cwd=?{collation} OR substr(cwd,1,?)=?{collation}"
+    params = []
+    for path in paths:
+        prefix = path + os.sep
+        params.extend((path, len(prefix), prefix))
+    return " OR ".join([clause] * len(paths)), params
+
+
 def project_root(path):
-    folder = Path(path).expanduser().resolve()
+    folder = workspace_path(Path(path).expanduser().resolve())
     return next((p for p in (folder, *folder.parents) if (p / ".git").exists()), folder)
 
 
@@ -199,7 +232,7 @@ class Collector:
         for directory in roots:
             root = project_root(directory)
             # macOS can record /var while the same workspace resolves into /private/var.
-            original = Path(directory).absolute()
+            original = workspace_path(directory).absolute()
             alias = next((p for p in (original, *original.parents) if p.resolve() == root), root)
             self.aliases[root] = alias
         self.roots = sorted(self.aliases, key=lambda p: -len(p.parts))
@@ -282,20 +315,18 @@ class Collector:
                 for root in self.roots:
                     key = project_key(root)
                     projects.append({"name": root.name, "key": key, "path": str(root)})
-                    prefix = str(root) + os.sep
-                    alias = str(self.aliases[root])
-                    alternate = alias + os.sep
+                    condition, params = workspace_filter(root, self.aliases[root])
                     rows = state.execute(f"""
                         SELECT {fields} FROM threads
                         WHERE archived=0 AND thread_source='user'
-                          AND (cwd=? OR substr(cwd,1,?)=? OR cwd=? OR substr(cwd,1,?)=?)
+                          AND ({condition})
                         ORDER BY (id=?) DESC, updated_at_ms DESC LIMIT 100
-                        """, (str(root), len(prefix), prefix, alias, len(alternate), alternate, self.requested))
+                        """, (*params, self.requested))
                     for row in rows:
                         raw = row["id"]
                         if thread_id(raw) != raw or raw in seen:
                             continue
-                        cwd = Path(row["cwd"]).resolve()
+                        cwd = workspace_path(Path(row["cwd"]).resolve())
                         if not cwd.is_relative_to(root):
                             continue
                         nearest = project_root(cwd)
