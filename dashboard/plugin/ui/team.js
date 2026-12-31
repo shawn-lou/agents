@@ -169,6 +169,31 @@ function teamFilter({working, unknown, inactive}) {
 }
 
 const threadIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const isSessionWorker = agent => agent.runtime === 'session';
+const hasNativeThread = agent => !isSessionWorker(agent) && agent.parentId !== null && threadIdPattern.test(agent.id);
+
+function runtimeBadge(agent) {
+  return isSessionWorker(agent) ? '<span class="runtime session">Session</span>' :
+    '<span class="runtime">Native</span>';
+}
+
+function modelLine(agent) {
+  if (isSessionWorker(agent) && !agent.observedModel && !agent.observedEffort && agent.model && agent.effort) {
+    return `<small class="agent-model">Requested ${html(agent.model)}<span class="effort">${html(agent.effort)} effort</span></small>`;
+  }
+  const requested = observed => isSessionWorker(agent) && !observed ? ' (requested)' : '';
+  const model = agent.model ? html(agent.model) + requested(agent.observedModel) : 'Model unavailable';
+  const effort = agent.effort ? html(agent.effort) + ' effort' + requested(agent.observedEffort) : 'Effort unavailable';
+  return `<small class="agent-model">${model}<span class="effort">${effort}</span></small>`;
+}
+
+function sessionDetails(agent) {
+  if (!isSessionWorker(agent)) return '';
+  const details = [];
+  if (tokenCount(agent.followups) && agent.followups) details.push(`Follow-up ${number(agent.followups)}`);
+  if (agent.available === false) details.push('Session unavailable locally');
+  return details.length ? `<span class="session-details">${details.join(' · ')}</span>` : '';
+}
 
 function teamTree(session, view = teamVisibility(session.agents)) {
   const {messages} = session;
@@ -187,7 +212,7 @@ function teamTree(session, view = teamVisibility(session.agents)) {
     const branch = reports.length ? `<ul>${reports.map(child => node(child)).join('')}</ul>` : '';
     const marker = `<span class="node-marker">${agentIcon(agent, icon(agent.parentId === null || reports.length ? 'GitBranch' : 'Bot', 15))}</span>`;
     const address = agent.agentPath ? `<code class="agent-path">${html(agent.agentPath)}</code>` : '';
-    const canOpen = agent.parentId !== null && threadIdPattern.test(agent.id) && threadIdPattern.test(session.id)
+    const canOpen = hasNativeThread(agent) && threadIdPattern.test(session.id)
       && typeof embedded !== 'undefined' && embedded;
     const name = html(agent.name);
     const label = canOpen ? `<button class="agent-thread" data-action="agent"
@@ -195,7 +220,7 @@ function teamTree(session, view = teamVisibility(session.agents)) {
       aria-label="View ${name} in Orbit">${name}</button>` : name;
     if (view.ancestors.has(agent.id)) {
       return `<li><div class="node ancestor" data-id="${html(agent.id)}" title="Reporting path to a visible subagent">
-        ${marker}<b>${label}</b>${statusTag(agent)}${address}</div>${branch}</li>`;
+        ${marker}<b>${label}</b>${runtimeBadge(agent)}${statusTag(agent)}${address}</div>${branch}</li>`;
     }
     const total = tokens(agent);
     const sent = messages.filter(m => m.from === agent.id).length;
@@ -207,13 +232,13 @@ function teamTree(session, view = teamVisibility(session.agents)) {
           <span class="node-body">
             <span class="node-name">
               <span class="node-title"><b>${label}</b><span class="node-toggle" title="Toggle details">${icon('ChevronDown', 13)}</span></span>
-              <span class="node-meta">${statusTag(agent)}
+              <span class="node-meta">${runtimeBadge(agent)}${statusTag(agent)}
                 <small>${total === null ? 'Tokens unavailable' : shortNumber.format(total) + ' tokens'}</small>
               </span>
-              ${address}
+              ${address}${sessionDetails(agent)}
             </span>
             ${agent.task ? `<span class="node-task">${html(agent.task)}</span>` : ''}
-            <small>${html(agent.model || 'Model unavailable')}<span class="effort">${agent.effort ? html(agent.effort)+' effort' : 'Effort unavailable'}</span></small>
+            ${modelLine(agent)}
             ${contextMeter(agent)}
           </span>
         </summary>
@@ -240,9 +265,19 @@ function sessionLink(s) {
   return `<a class="session-reference" href="${url('session/'+s.id)}">${html(s.project.name)} · ${shortId(s.id)} · ${html(s.title)}${icon('ChevronRight', 12)}</a>`;
 }
 
+function messageDetail(message, sender, recipient) {
+  const worker = [recipient, sender].find(agent => agent && isSessionWorker(agent));
+  if (!worker) return message.summary || 'Body not collected';
+  const task = agent => agent.taskId ? `Task ${agent.taskId}` : 'Session Worker';
+  if (message.kind === 'Relay' && sender && recipient) {
+    return `${task(sender)} → ${task(recipient)}`;
+  }
+  return task(worker) + (worker.revision ? ` · Revision ${worker.revision}` : '');
+}
+
 function messageList(list, preview = false) {
   const rows = list.flatMap(session => session.messages.map(message => ({session, message})))
-    .filter(({message: m}) => [board.member, board.peer].every(id => !id || m.from === id || m.to === id))
+    .filter(({message: m}) => preview || [board.member, board.peer].every(id => !id || m.from === id || m.to === id))
     .sort((a,b) => a.message.age - b.message.age);
   const count = list.reduce((n,s) => n + (s.undirectedInteractions || 0), 0);
   const note = count ? `<p class="interaction-note">${list.length === 1 ? 'This session has' : 'These sessions have'}
@@ -251,15 +286,14 @@ function messageList(list, preview = false) {
   if (!rows.length) return note || '<p class="no-messages">No messages recorded for this selection.</p>';
   const visible = preview ? rows.slice(0, 2) : rows;
   return note + visible.map(({session, message: m}) => {
-    const name = id => {
-      const agent = session.agents.find(a => a.id === id);
-      return agentIcon(agent) + html(agent?.name || 'Unknown agent');
-    };
+    const sender = session.agents.find(a => a.id === m.from);
+    const recipient = session.agents.find(a => a.id === m.to);
+    const name = agent => agentIcon(agent) + html(agent?.name || 'Unknown agent');
     return `<article class="message">
       ${board.all ? sessionLink(session) : ''}
-      <div class="message-line"><b>${name(m.from)} <span>→</span> ${name(m.to)}</b>
+      <div class="message-line"><b>${name(sender)} <span>→</span> ${name(recipient)}</b>
         <time>${board.all ? day(m.age)+' · ' : ''}${clock(m.age, true)}</time></div>
-      <p><span>${html(m.kind)}</span> ${html(m.summary || 'Body not collected')}</p>
+      <p><span>${html(m.kind)}</span> ${html(messageDetail(m, sender, recipient))}</p>
     </article>`;
   }).join('');
 }
@@ -267,14 +301,17 @@ function messageList(list, preview = false) {
 function messagesPanel(list) {
   const agents = list.flatMap(s => s.agents.map(a => ({...a, session: s})));
   const member = agents.find(a => a.id === board.member);
+  // A refresh can replace a team's Session Workers while a filter is in use.
+  if (!member) board.member = '';
+  const peers = member ? agents.filter(a => a.session === member.session && a.id !== member.id) : [];
+  if (!peers.some(a => a.id === board.peer)) board.peer = '';
   const picker = (key, label, options) =>
     `<label class="agent-picker"><span>${key === 'member' ? 'Participant' : 'With'}</span>
       <select data-board-select="${key}" ${options.length ? '' : 'disabled'}>
         <option value="">${label}</option>
         ${options.map(a => `<option value="${html(a.id)}" ${a.id === board[key] ? 'selected' : ''}>
-          ${board.all ? shortId(a.session.id)+' · ' : ''}${html(a.name)}${a.agentPath ? ' · '+html(a.agentPath) : ''}</option>`).join('')}
+          ${board.all ? shortId(a.session.id)+' · ' : ''}${html(a.name)} · ${isSessionWorker(a) ? 'Session' : 'Native'}${a.agentPath ? ' · '+html(a.agentPath) : ''}</option>`).join('')}
       </select></label>`;
-  const peers = member ? agents.filter(a => a.session === member.session && a.id !== member.id) : [];
   return `<div class="message-filters">${picker('member', 'All agents', agents)}${picker('peer', 'Anyone', peers)}</div>
     ${messageList(list)}`;
 }
@@ -290,19 +327,25 @@ const taskStates = {
 function taskEntries(session) {
   const agents = session.agents || [];
   const owners = new Map();
+  const workers = new Map();
   for (const agent of agents) {
+    if (isSessionWorker(agent)) {
+      workers.set(agent.id, agent);
+      continue;
+    }
     const path = agent.agentPath;
     if (path) owners.set(path, owners.has(path) ? null : agent);
   }
   const matched = new Set();
   const rows = (session.tasksUnavailable ? [] : session.tasks || []).map(task => {
-    const owner = owners.get(task.owner);
+    // The projection resolves assignment revisions. Session paths can be reused.
+    const owner = task.agentId ? workers.get(task.agentId) : owners.get(task.owner);
     if (owner) matched.add(owner);
     return {task, owner, active: task.status === 'running'};
   });
   if (embedded) {
     for (const agent of agents) {
-      if (agent.parentId === null || matched.has(agent)) continue;
+      if (agent.parentId === null || isSessionWorker(agent) || matched.has(agent)) continue;
       rows.push({agent, active: agentState(agent) === 'working'});
     }
     rows.sort((a,b) => Number(b.active) - Number(a.active));
@@ -325,6 +368,7 @@ function attentionPanel(session, rows = taskEntries(session)) {
   }
   if (capture.historyUnavailable) notes.push('Activity history unavailable.');
   if (session.tasksUnavailable) notes.push('Task registry unavailable.');
+  if (session.sessionsUnavailable) notes.push('Session Worker activity unavailable.');
 
   const workers = new Map();
   for (const agent of session.agents || []) {
@@ -353,7 +397,10 @@ function attentionPanel(session, rows = taskEntries(session)) {
   const items = [];
   for (const {agent, assigned} of workers.values()) {
     const label = agent.status === 'failed' ? 'Last turn failed' : 'Last turn interrupted';
-    const action = validSession && threadIdPattern.test(agent.id) ?
+    const action = isSessionWorker(agent) ?
+      `<button class="view-link" data-board="messages" data-member="${html(agent.id)}" data-session="${html(session.id)}"
+        aria-label="View messages for ${html(agent.name)}">View messages</button>` :
+      validSession && hasNativeThread(agent) ?
       `<button class="view-link" data-attention-agent="${agent.id}" data-session="${session.id}"
         aria-label="Worker updates for ${html(agent.name)}">Worker updates</button>` : '';
     const detail = assigned.length ? 'Assigned ' + assigned.map(id => taskLink(id, agent.id)).join(', ') : '';
@@ -442,7 +489,8 @@ function usagePanel(list) {
   </div>
   ${rows.map(({agent, session, total}) => `<article class="usage-row">
     ${board.all ? sessionLink(session) : ''}
-    <div class="section-head"><b>${agentIcon(agent)}${html(agent.name)}</b><b>${number(total)}${total === null ? '' : ' tokens'}</b></div>
+    <div class="section-head"><b>${agentIcon(agent)}${html(agent.name)} ${runtimeBadge(agent)}</b><b>${number(total)}${total === null ? '' : ' tokens'}</b></div>
+    <div class="usage-meta">${statusTag(agent)}${sessionDetails(agent)}${modelLine(agent)}</div>
     ${contextMeter(agent)}${tokenDetail(agent)}
   </article>`).join('')}`;
 }

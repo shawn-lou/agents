@@ -51,7 +51,7 @@ Zero for either Worker limit disables dispatch. Completed Workers still count to
 
 **Recovery.** Resume the exact Coordinator in the same chat. If a save conflicts with a newer revision, reload and review the changes. Use chat when the panel cannot verify the conversation or save settings. Static snapshots are read-only. Fix invalid personal defaults before creating or resetting a Coordinator.
 
-For teams linked to a Coordinator, task records and Session receipts survive a process restart. The receipts omit prompts and answers. Lost sessions cannot resume. Unconfirmed active work still consumes team capacity, so reconcile outstanding assignments and never replay an uncertain request.
+For teams linked to a Coordinator, task records and Session receipts survive a process restart. Receipts store assignment metadata, turn events and available token readings. They omit prompts and answers. After a restart, **Session unavailable locally** means the panel can show the receipt, but this process cannot continue the Session. Older receipts may lack usage and event history. Unconfirmed active work still consumes team capacity, so reconcile outstanding assignments and never replay an uncertain request.
 
 ### Independent App Server sessions
 
@@ -90,30 +90,32 @@ Check that the reported version is `0.180.0` and the package location is inside 
 
 To use Native only, skip SDK installation, set `ORBIT_SESSIONS=0` in the environment that launches Codex and restart the host. Orbit skips environment selection and exposes 11 tools. With Sessions enabled, the process shares three active Session turns across teams by default. Set a positive `ORBIT_SESSION_LIMIT` before launch or specify `limits.session_turns` in the personal file. When both are set, the lower ceiling applies.
 
-For a team linked to the current conversation, `orbit_session_list(team)` returns `team`, `limit`, `active`, `runtime_issue` and `sessions`. Check `runtime_issue` for CLI availability and SDK version errors. If the SDK is missing, independent sessions are unavailable and Native work remains available. Session handles and answers expire when the process exits. The shared task record persists.
+For a team linked to the current conversation, `orbit_session_list(team)` returns `team`, `limit`, `active`, `runtime_issue` and `sessions`. Check `runtime_issue` for CLI availability and SDK errors. Orbit probes the pinned version and imports the SDK components used by the Worker. This check starts no model. Login, model access and read-only policy checks still depend on a successful Session launch. If the SDK is missing, independent sessions are unavailable and Native work remains available. Session handles stop working and answers expire when the process exits. The shared task record persists.
 
 The Coordinator can continue a completed turn with `orbit_session_send`. When full sharing is allowed, `orbit_session_relay(team, source, source_turn, session, target_turn, message)` sends the **entire latest public source answer** plus the instruction to the target session. Review the answer first and relay only material safe to share. Both turns must be the latest completed turns for distinct current running tasks on the same team. Supply their exact turn IDs. Each target can receive a given source turn only once. Follow-ups must honor the same sharing restrictions.
 
 ## Views
 
+The live dashboard combines **Native** threads with **Session** Workers from the latest team linked to each conversation. A Session appears under its matching Native parent or under the Coordinator if the parent is ambiguous or missing. The dashboard shows metadata only for these Workers. It omits their prompts, answers, Session handles and SDK thread and turn IDs. Static HTML snapshots exclude Session Workers and shared tasks.
+
 - **Open manually** from the side panel's new tab menu. Look for **Orbit** under **Open → …** on desktop clients with [thread entrypoints](https://developers.openai.com/plugins/build/extensions). The host decides whether to show the entry or offer pinning. If the conversation cannot be mapped to a local project, enter its absolute directory and choose a session.
 - **Switch sessions** from the title in the single-row header. Search by title, project or ID, use the arrow keys to move and Enter to select. The menu also provides project navigation and a copy button for the current session ID. Font and motion preferences follow the system.
-- **Team** shows the reporting tree for one session. Click a subagent’s row or card to read its progress and replies inside the live Orbit panel. Select **Team** or press Escape to return without switching chats. Click the small chevron beside its name to inspect usage and communication events. The main thread still expands in place. Select **List** or **Tree** beside the tabs. The default changes at 900 CSS pixels. Zoom with **−** and **+**, select the percentage for 100%, or choose **Fit**.
+- **Team** shows the reporting tree for one session. Click a Native subagent’s row or card to read its progress and replies inside the live Orbit panel. Select **Team** or press Escape to return without switching chats. Click the small chevron beside its name to inspect usage and communication events. Session Workers and the main thread expand in place. A model or effort marked **requested** awaits confirmation from the runtime. Select **List** or **Tree** beside the tabs. The default changes at 900 CSS pixels. Zoom with **−** and **+**, select the percentage for 100%, or choose **Fit**.
 - **Show inactive** reveals completed, interrupted, failed and closed subagents. It starts off and keeps its setting while the panel is open, including during refreshes. The active count excludes the main thread. A compact parent preserves the path to a visible agent. Unknown statuses stay visible. Messages, usage totals and timeline history always cover the entire team.
 - **Subagent icons** match the dark Codex desktop palette when compatible resources are installed locally. The same thread keeps its icon across Team, Messages, Usage and Activity. The main thread retains its role marker. Without matching resources the original generic icons remain available.
-- **Messages** filters observed directed exchanges by one participant or a pair. Orbit counts interaction markers that lack direction separately. They cannot establish who sent a message or whether it arrived. This tab omits message bodies.
+- **Messages** filters observed directed exchanges by one participant or a pair. For Sessions, **Assignment** and **Follow-up** point toward the Worker. **Result** points back to its parent. **Relay** connects the source Worker to the target Worker. Orbit counts interaction markers that lack direction separately. They cannot establish who sent a message or whether it arrived. This tab omits message bodies.
 - **Tasks** shows registered assignments from the latest linked team plus native activity for subagents without a clear assignment match. The count includes both kinds of rows. Native rows use the agent path or display name and show the agent's status. Only registered tasks have a recorded task outcome. The main thread adds no automatic row. Static exports omit this view.
-- **Usage** shows cumulative input and output. Cached input and reasoning are subsets. Context displays the percentage and used/available window, for example `50%(500K/1M)`. It uses the last request's token count and the recorded window limit. Missing readings remain unavailable.
+- **Usage** shows cumulative input and output. Each Session contributes its latest cumulative reading once, including follow-ups and received relays. Cached input and reasoning are subsets. Context displays the percentage and used/available window, for example `50%(500K/1M)`. It uses the last request's token count and the recorded window limit. Missing readings remain unavailable.
 - **All sessions** in Messages or Usage covers the selected project. The separate activity chart below uses its own time range.
 - **Agent library** validates files from the project's `dates/` directory. Set `ORBIT_LIBRARY` to the agents repository root in the launching environment to use that library from another workspace. Normal tool results exclude profile bodies.
 
 ### Attention Center
 
-In the live panel, **Team** and **Tasks** share an **Attention** summary for the selected session. It lists failed and interrupted subagents even when **Show inactive** is off. Each worker appears once. When the owner path identifies a single agent, select an assignment ID to jump to its task. Select **Worker updates** to read the worker’s public progress and replies. Press Escape to return. A reply may cover several assignments.
+In the live panel, **Team** and **Tasks** share an **Attention** summary for the selected session. It lists failed and interrupted subagents even when **Show inactive** is off. Each worker appears once. Select a linked assignment ID to jump to its task. For Sessions, **View messages** shows the recorded exchanges. For Native subagents, **Worker updates** shows public progress and replies. Press Escape to return. A reply may cover several assignments.
 
 Select **View task** to inspect a blocked assignment and its dependencies in **Tasks**. Only tasks explicitly marked blocked trigger a task alert. A pending task waiting on another task is normal. A failed turn leaves the registered task status unchanged. The delegator decides whether to retry work or update the assignment.
 
-If the header says **Partial**, check the status indicator for missing history or task data. **Stale** means you are seeing the last successful reading. Static snapshots omit the Attention Center.
+If the header says **Partial**, check the status indicator for missing history, tasks or Session data. **Stale** means you are seeing the last successful reading. Static snapshots omit the Attention Center.
 
 ## Presentation
 
@@ -139,6 +141,16 @@ node --test dashboard/tests/*.test.cjs
 python3 build.py --check
 ```
 
-The Python tests use disposable local indexes and a copy of the plugin. Node is needed only for the JavaScript tests. The plugin never runs a selected workspace's build script.
+The Python tests use disposable local indexes. The Session dashboard test uses simulated Workers by default. Node is needed only for the JavaScript tests. The plugin never runs a selected workspace's build script.
+
+### Optional live Session check
+
+From the repository root, run the following only if you want to spend model usage. It uses the signed-in Codex CLI and sends three short synthetic requests to the default model across two ephemeral Sessions, including one relay. The test creates a disposable conversation index and Orbit database. It adds a synthetic Native Worker with 82 tokens and reports that fixture separately from measured Session usage. It checks the live dashboard JSON for directed exchanges, cumulative usage and private data leaks, then closes the Session registry and repeats the checks from saved receipts. It does not exercise desktop rendering.
+
+```sh
+"${CODEX_HOME:-$HOME/.codex}/orbit/venv/bin/python" -B dashboard/tests/test_session_dashboard.py --live -v
+```
+
+In PowerShell, with `$venv` from the setup steps above, run `& "$venv\Scripts\python.exe" -B dashboard/tests/test_session_dashboard.py --live -v`.
 
 See the [Phase 0 App Server experiment](phase0/README.md) for a separate, optional live check.

@@ -28,6 +28,7 @@ import sessions
 import teamwork
 from avatars import avatar_images, avatar_slot
 from collector import Collector, project_root, read_only, thread_id
+from projection import project_workers
 
 HERE = Path(__file__).resolve().parent
 VERSION = json.loads((HERE / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
@@ -205,18 +206,26 @@ def document(data=None):
 
 
 def attach_tasks(data):
-    """Show task summaries only in live dashboard metadata, outside exported snapshots."""
-    sessions = data["sessions"]
+    """Attach private team activity only to the live dashboard, never snapshots."""
+    home = codex_home()
+    conversations = data["sessions"]
     try:
-        tasks = teamwork.previews(codex_home(), [s["id"] for s in sessions])
+        teams = teamwork.dashboard_teams(home, [s["id"] for s in conversations])
     except (OSError, ValueError, sqlite3.Error):
         data["partial"] = True
         data["tasksUnavailable"] = True
-        for session in sessions:
+        for session in conversations:
             session["tasksUnavailable"] = True
-        return
-    for session in sessions:
-        session["tasks"] = tasks.get(session["id"], [])
+        teams = {}
+    for session in conversations:
+        team, session["tasks"] = teams.get(session["id"], (None, []))
+        try:
+            receipts = sessions.dashboard(home, team) if team else []
+        except (OSError, ValueError, sqlite3.Error, sessions.SessionError):
+            data["partial"] = data["sessionsUnavailable"] = session["sessionsUnavailable"] = True
+            receipts = []
+        project_workers(session, receipts)
+    conversations.sort(key=lambda session: session["log"][0][0], reverse=True)
 
 
 def call_tool(params):

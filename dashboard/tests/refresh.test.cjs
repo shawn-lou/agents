@@ -288,3 +288,12 @@ test('files and demo views never schedule MCP tool calls', () => {
     assert.equal(h.sent.length, 0);
   }
 });
+
+test('Session Worker activity failures are identified and Session Workers never request Native context', () => {
+  const orbit = {observed:100000, partial:true, sessionsUnavailable:true};
+  const h = fixture('mcp', false, {_meta:{orbit, scope:{project:'/workspace'}}});
+  assert.match(h.page.menuContent('snapshot'), /Session Worker activity is unavailable/);
+  h.page.teamScope = () => ({selected:{id:'main', agents:[{id:'worker', runtime:'session', parentId:'main'}]}});
+  h.page.openAgent({dataset:{session:'main', agent:'worker'}});
+  assert.equal(h.calls.length, 0);
+});

@@ -41,6 +41,15 @@ class RuntimeTests(unittest.TestCase):
         metadata = Path(site) / f"openai_codex-{SDK_VERSION}.dist-info" / "METADATA"
         metadata.parent.mkdir()
         metadata.write_text(f"Name: openai-codex\nVersion: {SDK_VERSION}\n", encoding="utf-8")
+        package = Path(site) / "openai_codex"
+        (package / "generated").mkdir(parents=True)
+        (package / "__init__.py").write_text(
+            f"__version__ = '{SDK_VERSION}'\nCodexConfig = ExternalMessage = Thread = object\n",
+            encoding="utf-8")
+        (package / "client.py").write_text("CodexClient = object\n", encoding="utf-8")
+        (package / "generated/v2_all.py").write_text(
+            "ConfigReadResponse = ConfigRequirementsReadResponse = ListMcpServerStatusResponse = object\n"
+            "MessagePhase = ModelListResponse = object\n", encoding="utf-8")
         return python, metadata
 
     def discover(self, launcher=sys.executable):
@@ -75,6 +84,37 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(self.discover(), default.resolve())
         (default / "pyvenv.cfg").unlink()
         self.assertEqual(self.discover(), Path(sys.prefix).resolve())
+
+    def test_broken_sdk_with_valid_metadata_falls_back_to_native(self):
+        python, metadata = self.environment(self.venv)
+        package = metadata.parent.parent / "openai_codex"
+        for broken in ("raise SystemExit(0)",
+                       "__version__ = '0.0.1'\nCodexConfig = ExternalMessage = Thread = object",
+                       "print('SDK import failed')\nraise RuntimeError('broken dependency')"):
+            (package / "__init__.py").write_text(broken, encoding="utf-8")
+            self.assertEqual(self.discover(), Path(sys.prefix).resolve())
+        shutil.rmtree(package)
+        self.assertTrue(metadata.exists())
+        self.assertEqual(self.discover(), Path(sys.prefix).resolve())
+        self.assertFalse(orbit_runtime._probe(python, self.venv))
+
+    def test_missing_worker_import_and_current_interpreter_readiness(self):
+        python, metadata = self.environment(self.venv)
+        (metadata.parent.parent / "openai_codex/generated/v2_all.py").unlink()
+        self.assertEqual(self.discover(), Path(sys.prefix).resolve())
+        result = subprocess.run(
+            [python, "-B", "-c", "import orbit_runtime; print(orbit_runtime.sdk_installed())"],
+            cwd=self.plugin, env=self.env, capture_output=True, text=True, check=True, timeout=10)
+        self.assertEqual(result.stdout.strip(), "False")
+
+    def test_slow_current_interpreter_probe_is_bounded_and_cached(self):
+        self.addCleanup(orbit_runtime.sdk_installed.cache_clear)
+        orbit_runtime.sdk_installed.cache_clear()
+        with patch("orbit_runtime.subprocess.run", side_effect=subprocess.TimeoutExpired("probe", 3)) as run:
+            self.assertFalse(orbit_runtime.sdk_installed())
+            self.assertFalse(orbit_runtime.sdk_installed())
+            run.assert_called_once()
+            self.assertEqual(run.call_args.kwargs["timeout"], 3)
 
     def test_cli_help_keeps_original_interpreter(self):
         self.environment(self.venv)

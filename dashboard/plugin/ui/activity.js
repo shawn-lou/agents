@@ -7,6 +7,8 @@ const events = {
   finished: ['Agent turn finished', 'CircleCheck'],
   interact: ['Agent interaction', 'MessagesSquare'],
   cancel: ['Turn interrupted', 'CircleStop'],
+  stopRequest: ['Stop requested', 'CircleStop'],
+  unknown: ['Turn outcome unknown', 'CircleDashed'],
   failure: ['Turn failed', 'CircleStop'],
   message: ['Agent communication', 'MessagesSquare'],
   open: ['Session started', 'MessageSquare'],

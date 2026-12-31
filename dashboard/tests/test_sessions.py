@@ -1,6 +1,5 @@
 """Exercise MCP session tools with a local registry and no SDK process."""
 
-from importlib.metadata import PackageNotFoundError
 import os
 from pathlib import Path
 import sys
@@ -60,7 +59,7 @@ class SessionCase(unittest.TestCase):
         os.environ.pop("ORBIT_SESSION_LIMIT", None)
         os.environ.pop("CODEX_THREAD_ID", None)
         self.enterContext(patch("shutil.which", return_value="codex"))
-        self.enterContext(patch("importlib.metadata.version", return_value=session_sdk.SDK_VERSION))
+        self.enterContext(patch("session_sdk.sdk_installed", return_value=True))
         self.worker = FakeWorker()
         self.factory = self.enterContext(patch("session_sdk.Worker", return_value=self.worker))
         self.addCleanup(sessions.close)
@@ -150,7 +149,7 @@ class SessionTests(SessionCase):
     def test_missing_sdk_is_reported_without_launching_a_turn(self):
         worker = Worker()
         self.factory.return_value = worker
-        with patch("importlib.metadata.version", side_effect=PackageNotFoundError()), patch.object(worker, "run") as run:
+        with patch("session_sdk.sdk_installed", return_value=False), patch.object(worker, "run") as run:
             issue = self.ok("session_list", team=self.team)["runtime_issue"]
             self.assertIn("openai-codex==", issue)
             result = self.call("session_start", **self.start)

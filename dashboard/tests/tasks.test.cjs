@@ -301,3 +301,68 @@ test('Overview distinguishes empty and unavailable registrations and omits the p
   assert.doesNotMatch(teamBoard(), /Sole registration|No tasks recorded/);
   assert.doesNotMatch(fixture('snapshot').teamBoard(), /class="recent-tasks"|data-board="tasks"/);
 });
+
+test('Session lifecycle uses the Team filter, preserves zero tokens and never opens a Native thread', () => {
+  const {session, worker, tasks, summary, teamBoard, board, teamVisibility} = attentionCase('failed');
+  // Even a UUID-shaped identifier cannot authorize the Native context action.
+  Object.assign(worker, {runtime:'session', taskId:'T1', revision:2, followups:1,
+    model:'<model>', observedModel:'<model>', effort:'high', usage:{input:0, output:0}});
+  Object.assign(tasks[0], {agentId:worker.id, revision:2});
+  assert.match(summary(), /Last turn failed[\s\S]*data-attention-task="T1"[\s\S]*data-member=/);
+  assert.doesNotMatch(summary(), /data-attention-agent/);
+  assert.equal(teamVisibility(session.agents).inactive, 1);
+  worker.status = 'working';
+  const view = teamBoard();
+  assert.match(view, /class="runtime">Native[\s\S]*class="runtime session">Session/);
+  assert.match(view, /Working[\s\S]*0 tokens[\s\S]*Follow-up 1/);
+  assert.match(view, /&lt;model&gt;<span class="effort">high effort \(requested\)/);
+  assert.doesNotMatch(view, /data-action="agent"|<model>/);
+  board.tab = 'usage';
+  assert.match(teamBoard(), /1 of 2 agents[\s\S]*<strong>0<\/strong>[\s\S]*Session[\s\S]*Follow-up 1/);
+  Object.assign(worker, {status:'unknown', available:false, usage:null});
+  assert.match(teamBoard(), /<strong>Unavailable<\/strong>[\s\S]*Unknown[\s\S]*Session unavailable locally/);
+  board.tab = 'team';
+  assert.match(teamBoard(), /1 unknown[\s\S]*Session unavailable locally/);
+});
+
+test('Session task ownership follows explicit registry links without duplicating activity or guessing from paths', () => {
+  const {session, worker, tasks, board, teamBoard} = attentionCase('completed', 2);
+  Object.assign(worker, {runtime:'session', taskId:'T1', revision:2});
+  Object.assign(tasks[0], {status:'done', revision:3, agentId:worker.id});
+  board.tab = 'tasks';
+  const view = teamBoard();
+  assert.match(view, /Tasks<small>2<\/small>/);
+  assert.equal(view.match(/Owner API/g).length, 1);
+  assert.doesNotMatch(view, /Agent activity|data-source="native"/);
+  session.tasksUnavailable = true;
+  assert.match(teamBoard(), /Tasks unavailable/);
+  assert.doesNotMatch(teamBoard(), /Agent activity/);
+});
+
+test('Session assignment, follow-up, relay and result metadata survive refresh and filter by both endpoints', () => {
+  const {board, sessions, applyActivity, teamBoard} = fixture('mcp');
+  const id = sessions[0].id, a = 'session-abc', b = 'session-def';
+  const agents = [{id, name:'Coordinator', parentId:null}, ...[a,b].map(key =>
+    ({id:key, name:'Worker', runtime:'session', parentId:id, taskId:'<'+key+'>', revision:2, agentPath:'/root/'+key}))];
+  const messages = [[id,a,'Assignment'], [a,id,'Result'], [id,a,'Follow-up'], [b,a,'Relay']]
+    .map(([from,to,kind],i) => ({from,to,kind,at:100+i,summary:'<metadata>'}));
+  const refresh = () => {
+    applyActivity({projects:[{key:'p'}], sessions:[{id, project:'p', agents, messages,
+      log:[[112,a,'unknown'], [110,a,'stopRequest'], [100,id,'turn']]}]}, 200);
+    return teamBoard();
+  };
+  board.tab = 'messages';
+  board.member = a;
+  assert.match(refresh(), /Relay[\s\S]*Follow-up[\s\S]*Result[\s\S]*Assignment/);
+  board.peer = b;
+  const filtered = refresh();
+  assert.match(filtered, /Relay[\s\S]*Task &lt;session-def&gt; → Task &lt;session-abc&gt;/);
+  assert.doesNotMatch(filtered, /Assignment|Follow-up|Result|metadata|Body not collected/);
+  board.tab = 'team';
+  assert.match(refresh(), /Latest messages[\s\S]*Relay[\s\S]*Follow-up[\s\S]*Revision 2/);
+  board.tab = 'messages';
+  agents.pop();
+  messages.pop();
+  assert.match(refresh(), /Follow-up[\s\S]*Result[\s\S]*Assignment/);
+  assert.equal(board.peer, '');
+});

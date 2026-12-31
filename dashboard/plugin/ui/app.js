@@ -286,7 +286,7 @@ function menuContent(kind) {
     <p>${source.status === 'Stale' ? 'Showing the last successful reading. Retrying automatically.' :
       source.status === 'Partial' ? source.partialReason :
       embedded ? 'Checks every 10 seconds while visible.' : 'Run Orbit again for a new snapshot.'}</p>
-    <p>Coordinator labels the main thread by convention. Context is estimated from the last request. Select a subagent to view its updates here.</p>`;
+    <p>Coordinator labels the main thread by convention. Context is estimated from the last request.${embedded ? ' Select a Native subagent for updates or expand a Session Worker for message counts.' : ''}</p>`;
   if (kind === 'snapshot') return `<h3>Demo snapshot</h3><p>Dec 30, 2026 · 18:00</p>
     <p>Teams, models, effort, context, token counts, messages and activity are illustrative. No Codex conversations are connected.</p>`;
   return '';
@@ -546,7 +546,8 @@ function refreshPage() {
   const scroll = $('.org-viewport')?.scrollLeft;
   const focus = document.activeElement;
   const ref = focus.closest('.node')?.dataset.id;
-  const attention = ['attentionAgent','attentionTask','taskId'].find(k => Object.hasOwn(focus.dataset, k));
+  const attention = ['attentionAgent','attentionTask','taskId','member'].find(k =>
+    !ref && Object.hasOwn(focus.dataset, k));
   const position = attention && focus.getBoundingClientRect();
   const controls = ['board','layout','zoom','metric','actor','boardSelect','menu','action','policy','setting'];
   const key = controls.find(k => Object.hasOwn(focus.dataset, k));
@@ -582,6 +583,7 @@ function loadDashboard(data, scope) {
   source.partialReason = [
     data.historyUnavailable && 'Activity history is unavailable.',
     data.tasksUnavailable && 'Task data is unavailable.',
+    data.sessionsUnavailable && 'Session Worker activity is unavailable.',
   ].filter(Boolean).join(' ') || 'Some data is unavailable.';
   library = data.library;
   renderShell();
@@ -626,7 +628,7 @@ function openAgent(button) {
   const {session, attentionAgent, agent = attentionAgent} = button.dataset;
   const selected = teamScope().selected;
   const member = selected?.agents.find(a => a.id === agent && a.parentId !== null);
-  if (!member || selected.id !== session) return;
+  if (!member || selected.id !== session || member.runtime === 'session') return;
   const pane = $('#agent-view');
   const {scrollX, scrollY} = window;
   const back = attentionAgent && board.tab === 'tasks' ? 'Tasks' : 'Team';

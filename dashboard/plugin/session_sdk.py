@@ -8,6 +8,7 @@ import tempfile
 import threading
 import tomllib
 
+from collector import usage_from_record
 from orbit_runtime import SDK_VERSION, sdk_installed
 from policy import DEFAULT_MODEL as MODEL
 
@@ -21,7 +22,7 @@ class WorkerError(RuntimeError):
 
 
 def runtime_issue():
-    """Check installation only, without importing the SDK or launching Codex."""
+    """Check the isolated SDK environment without launching Codex."""
     if not shutil.which("codex"):
         return "Install the Codex CLI and make codex available on Orbit's PATH."
     if sdk_installed():
@@ -102,6 +103,7 @@ class Worker:
         self.effort = effort
         self.allowed_efforts = None if allowed_efforts is None else tuple(allowed_efforts)
         self.observed_model = self.observed_effort = None
+        self.readings = (None, None)
         self.dispatched = self.terminal = False
         self.thread_id = None
         self._thread = self._turn = None
@@ -223,6 +225,21 @@ class Worker:
             _interrupt(turn)
         return self._collect(turn)
 
+    def _record_usage(self, turn, payload):
+        # Replace cumulative thread totals, including earlier turns. Malformed
+        # telemetry must neither interrupt a turn nor erase a valid reading.
+        with suppress(AttributeError, TypeError, ValueError):
+            if payload.turn_id != turn.id or payload.thread_id != self.thread_id:
+                return
+            usage = payload.token_usage
+            totals, context = usage_from_record({
+                "total_token_usage": vars(usage.total),
+                "last_token_usage": vars(usage.last),
+                "model_context_window": getattr(usage, "model_context_window", None),
+            })
+            if all(n is not None for n in totals.values()):
+                self.readings = totals, context
+
     def _collect(self, turn):
         # The SDK's turn.run() drops model/rerouted events from the collected result.
         from openai_codex.generated.v2_all import MessagePhase
@@ -232,6 +249,9 @@ class Worker:
         items = []
         for event in turn.stream():
             payload = event.payload
+            if event.method == "thread/tokenUsage/updated":
+                self._record_usage(turn, payload)
+                continue
             if event.method == "model/rerouted":
                 self.observed_model = getattr(payload, "to_model", None)
                 rerouted = True

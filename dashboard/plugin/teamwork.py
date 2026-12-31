@@ -123,8 +123,8 @@ def tasks(db, team):
         "SELECT record FROM tasks WHERE team=? ORDER BY rowid", (team,))]
 
 
-def previews(home, threads):
-    """One snapshot across threads. Never expose team handles or decision text."""
+def dashboard_teams(home, threads):
+    """Resolve the latest team and tasks together. Keep the handles internal."""
     path = database(home)
     keys = {key for value in threads if (key := thread_id(value))}
     if not keys or not path.is_file():
@@ -135,8 +135,13 @@ def previews(home, threads):
             row = db.execute("SELECT team FROM teams WHERE thread=? ORDER BY rowid DESC LIMIT 1",
                              (key,)).fetchone()
             if row:
-                result[key] = tasks(db, row[0])
+                result[key] = (row[0], tasks(db, row[0]))
         return result
+
+
+def previews(home, threads):
+    """Task summaries only. Never expose team handles or decision text."""
+    return {key: tasks for key, (_, tasks) in dashboard_teams(home, threads).items()}
 
 
 def preview(home, thread):

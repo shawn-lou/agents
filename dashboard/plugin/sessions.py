@@ -5,11 +5,13 @@ from dataclasses import dataclass, field
 from hashlib import sha256
 import json
 import os
+import re
 import sqlite3
 import threading
+import time
 from uuid import uuid4
 
-from collector import read_only, thread_id
+from collector import count, read_only, thread_id
 import policy
 import teamwork
 
@@ -51,6 +53,15 @@ class SessionError(Exception):
     """Only these controller messages are safe to return to the caller."""
 
 
+def display_id(team, task):
+    # Admission is unique per team/task. Legacy receipts have the same identity.
+    return "session-" + sha256(f"{team}/{task}".encode()).hexdigest()[:32]
+
+
+def event(kind, **fields):
+    return {"kind": kind, "at": time.time_ns() // 1_000_000, **fields}
+
+
 @dataclass
 class Session:
     team: str
@@ -75,11 +86,18 @@ class Session:
     thread_id: str | None = None
     relay: dict | None = None
     received: set[tuple[str, str]] = field(default_factory=set)
+    owner: str | None = None
+    events: list[dict] = field(default_factory=list)
+    readings: tuple = (None, None)
 
     def summary(self):
         return {"task": self.task, "revision": self.revision, "status": self.status,
                 "model": self.model, "effort": self.effort, "observed_model": self.observed_model,
                 "observed_effort": self.observed_effort, "followups": self.followups}
+
+    def receipt(self):
+        usage, context = getattr(self.worker, "readings", self.readings)
+        return dict(self.summary(), owner=self.owner, events=self.events, usage=usage, context=context)
 
     def metadata(self):
         result = {**self.summary(), "team": self.team, "session": self.session, "available": True,
@@ -107,14 +125,20 @@ class Session:
         except WorkerError as exc:
             raise SessionError(str(exc)) from None
         runner = threading.Thread(target=self.run, args=(message, initial), daemon=True)
+        started = (event("relay", source=display_id(self.team, relay["task"])) if relay else
+                   event("assignment" if initial else "followup"))
         if self.home is not None:
-            reserve(db, self, initial)
+            reserve(db, self, initial, started)
         db.commit()
+        self.events.append(started)
         if not initial:
             self.followups += 1
         try:
             runner.start()
         except RuntimeError:
+            self.events.append(event("failed"))
+            if initial:
+                self.status = "failed"
             self.finish_receipt(initial, dispatched=False)
             raise SessionError("Could not start a Session turn.") from None
         # Publish before run() can acquire the controller lock and finish.
@@ -135,7 +159,7 @@ class Session:
         try:
             with closing(writable(self.home)) as db, db:
                 db.execute("UPDATE session_receipts SET summary=?, charged=? WHERE team=? AND session=?",
-                           (json.dumps(self.summary()), self.charged, self.team, self.session))
+                           (json.dumps(self.receipt()), self.charged, self.team, self.session))
         except (sqlite3.Error, OSError):
             self.error = "Could not record the turn outcome. Reconcile the reservation before reusing it."
             self.status = "unknown"
@@ -159,6 +183,8 @@ class Session:
             self.status, self.turn, self.answer, self.error = status, turn, answer, error
             self.observed_model = getattr(self.worker, "observed_model", None)
             self.observed_effort = getattr(self.worker, "observed_effort", None)
+            self.readings = getattr(self.worker, "readings", self.readings)
+            self.events.append(event("result" if status == "completed" else status))
             self.finish_receipt(initial, getattr(self.worker, "dispatched", True))
             if self.session in records and (self.retired or self.status != "completed"):
                 self.retire()
@@ -172,10 +198,11 @@ def writable(home):
     return sqlite3.connect(teamwork.database(home).resolve().as_uri() + "?mode=rw", uri=True)
 
 
-def reserve(db, member, initial):
+def reserve(db, member, initial, started):
     # The caller holds BEGIN IMMEDIATE across policy, task and capacity checks.
     # No model request runs until the reservation commits. A crash leaves a hold.
-    summary = dict(member.summary(), status="running", followups=member.followups + int(not initial))
+    summary = dict(member.receipt(), status="running", followups=member.followups + int(not initial),
+                   events=[*member.events, started])
     if initial:
         db.execute("""CREATE TABLE IF NOT EXISTS session_receipts (
             team TEXT, task TEXT, session TEXT, summary TEXT, charged INTEGER,
@@ -200,6 +227,8 @@ def inventory(db, team):
             if handle in records:
                 continue
             item = json.loads(data)
+            for key in ("owner", "usage", "context", "events"):
+                item.pop(key, None)
             if item["status"] == "running":
                 item["status"] = "unknown"
             items.append(dict(item, session=handle, available=False))
@@ -209,6 +238,68 @@ def inventory(db, team):
 
 def process_active():
     return sum(s.status in ("running", "unknown") for s in records.values())
+
+
+def dashboard_item(team, task, item, available):
+    """Allowlist nested fields too, including when reading older local databases."""
+    def label(key, schema=PIN):
+        value = item.get(key)
+        return value if teamwork.validate(value, schema) else None
+
+    status = item.get("status")
+    if status not in ("running", "completed", "interrupted", "failed") or (not available and status == "running"):
+        status = "unknown"
+    events = []
+    history = item.get("events")
+    for entry in history if isinstance(history, list) else ():
+        if not isinstance(entry, dict) or count(entry.get("at")) is None:
+            continue
+        kind = entry.get("kind")
+        if kind not in ("assignment", "followup", "relay", "stop", "result", "failed", "interrupted", "unknown"):
+            continue
+        safe = {"kind": kind, "at": entry["at"]}
+        if kind == "relay":
+            source = entry.get("source")
+            if not isinstance(source, str) or not re.fullmatch(r"session-[0-9a-f]{32}", source):
+                continue
+            safe["source"] = source
+        events.append(safe)
+    usage = item.get("usage")
+    usage = ({k: count(usage.get(k)) for k in ("input", "output", "cached", "reasoning")}
+             if isinstance(usage, dict) else None)
+    context = item.get("context")
+    if isinstance(context, dict) and count(context.get("limit")) and count(context.get("used")) is not None:
+        context = {"used": context["used"], "limit": context["limit"], "estimate": True}
+    else:
+        context = None
+    return dict(id=display_id(team, task), task=task, revision=count(item.get("revision")),
+                owner=label("owner", teamwork.ACTOR), status=status, available=available,
+                followups=count(item.get("followups")), model=label("model"), effort=label("effort"),
+                observed_model=label("observed_model"), observed_effort=label("observed_effort"),
+                usage=usage, context=context, events=events)
+
+
+def dashboard(home, team):
+    """Read a linked team's Session history without fetching any session handles."""
+    if not team:
+        return []
+    with lock:
+        items = {s.task: dashboard_item(team, s.task, s.receipt(), True)
+                 for s in records.values() if s.team == team}
+        path = teamwork.database(home)
+        if path.is_file():
+            with closing(read_only(path)) as db:
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_receipts'").fetchone():
+                    for task, data in db.execute("SELECT task,summary FROM session_receipts WHERE team=?", (team,)):
+                        if task in items or not teamwork.validate(task, teamwork.KEY):
+                            continue
+                        try:
+                            item = json.loads(data)
+                        except (ValueError, TypeError):
+                            continue
+                        if isinstance(item, dict):
+                            items[task] = dashboard_item(team, task, item, False)
+        return list(items.values())
 
 
 def preview(home, team):
@@ -274,9 +365,13 @@ def task_changed(team, task):
                 member.retire()
 
 
-def current(db, team, task, revision):
+def assignment(db, team, task):
     row = db.execute("SELECT record FROM tasks WHERE team=? AND id=?", (team, task)).fetchone()
-    record = json.loads(row[0]) if row else {}
+    return json.loads(row[0]) if row else {}
+
+
+def current(db, team, task, revision):
+    record = assignment(db, team, task)
     return record.get("status") == "running" and record.get("revision") == revision
 
 
@@ -351,6 +446,8 @@ def execute(name, args, db, home):
                     "stale": not current(db, team, member.task, member.revision)}
         if name == "orbit_session_stop":
             requested = member.status == "running" and member.worker.interrupt()
+            if requested:
+                member.events.append(event("stop"))
             return {**member.metadata(), "requested": requested}
         if member.status != "completed":
             raise SessionError("Send a follow-up only after the last turn completed successfully.")
@@ -377,6 +474,7 @@ def execute(name, args, db, home):
         model, effort, allowed = select_pair(settings, args)
         worker = Worker(model=model, effort=effort, allowed_efforts=allowed)
         member = Session(team, task, revision, worker, digest, model, effort, home if applied is not None else None)
+        member.owner = assignment(db, team, task)["owner"]
     else:
         check_continuation(settings, member, name == "orbit_session_relay")
         if name == "orbit_session_relay":
