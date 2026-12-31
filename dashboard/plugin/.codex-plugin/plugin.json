@@ -1,0 +1,20 @@
+{
+  "name": "orbit",
+  "version": "0.3.1",
+  "description": "Inspect a local Codex team, collaboration events and per-agent usage without a web service.",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Orbit",
+    "shortDescription": "Explore Codex teams and token usage",
+    "category": "Productivity",
+    "capabilities": ["Read", "Interactive"],
+    "logo": "./ui/orbit.svg",
+    "composerIcon": "./ui/orbit.svg",
+    "defaultPrompt": [
+      "Show the team dashboard for this Codex conversation.",
+      "Show agent communication for this project.",
+      "Compare token usage across the agents in this session."
+    ]
+  }
+}

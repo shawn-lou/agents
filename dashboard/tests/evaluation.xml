@@ -1,0 +1,13 @@
+<evaluation>
+  <!-- Use the disposable workspace in test_orbit.py. Query the main thread and the unrelated thread separately. -->
+  <qa_pair><question>Compare the focused team with the unrelated thread lookup. How many more agents does the focused result expose?</question><answer>3</answer></qa_pair>
+  <qa_pair><question>Compare the two lookups. How many distinct in-scope sessions are available across them?</question><answer>1</answer></qa_pair>
+  <qa_pair><question>After excluding the unrelated recipient and the failed send, how many directed messages remain across the two team results?</question><answer>1</answer></qa_pair>
+  <qa_pair><question>Which role sits between the main thread and the recipient of the only completed in-scope communication?</question><answer>Leader</answer></qa_pair>
+  <qa_pair><question>How many agents in the main thread have complete usage measurements, counting missing readings as unknown?</question><answer>2</answer></qa_pair>
+  <qa_pair><question>How many cumulative tokens did the measured agents use together, counting cached and reasoning tokens only once?</question><answer>250</answer></qa_pair>
+  <qa_pair><question>How many input tokens across the measured team were outside the recorded cache?</question><answer>60</answer></qa_pair>
+  <qa_pair><question>How many output tokens remain after excluding the recorded reasoning subset for every measured agent?</question><answer>20</answer></qa_pair>
+  <qa_pair><question>What percentage of the recorded context window did the sender's most recent request use?</question><answer>30</answer></qa_pair>
+  <qa_pair><question>After matching the recipient to the reporting tree, how many of that recipient's direct reports have measurements?</question><answer>0</answer></qa_pair>
+</evaluation>

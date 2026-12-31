@@ -1,63 +1,18 @@
 """Convert native Codex agents to Antigravity and Claude Code Markdown."""
 
 import argparse
-import json
 from pathlib import Path
 import re
-import sys
-import tomllib
+
+from dashboard.plugin.agent_format import TARGETS, read_agent, render as render_profile
 
 ROOT = Path(__file__).resolve().parent
 DATES = ROOT / "dates"
 SOURCE = DATES / "codex"
-TARGETS = {
-    "antigravity": {"model": "inherit", "subagent": True, "mainAgent": True},
-    "claude-code": {"model": "claude-opus-5-6"},
-}
-REQUIRED = ("name", "description", "developer_instructions")
-
-
-def yaml_scalar(value):
-    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
-
-
-def read_agent(path, placeholders):
-    try:
-        agent = tomllib.loads(path.read_text(encoding="utf-8-sig"))
-    except tomllib.TOMLDecodeError as error:
-        raise ValueError(f"{path}: {error}") from error
-
-    for field in REQUIRED:
-        value = agent.get(field)
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError(f"{path}: {field} must be a nonempty string")
-        if any(marker in value for marker in placeholders):
-            raise ValueError(f"{path}: replace the template placeholders in {field}")
-
-    name = agent["name"]
-    if name != path.stem:
-        raise ValueError(f"{path}: name must match the filename without .toml")
-    if name == "readme" or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
-        raise ValueError(f"{path}: invalid or reserved agent name: {name}")
-
-    extra = sorted(agent.keys() - set(REQUIRED) - {"model"})
-    if extra:
-        print(
-            f"{path.name}: review Codex-only settings before installation: {', '.join(extra)}",
-            file=sys.stderr,
-        )
-    return agent
 
 
 def render(target, agent):
-    # JSON strings and booleans are valid YAML scalars, including quoted descriptions.
-    header = {"name": agent["name"], "description": agent["description"], **TARGETS[target]}
-    frontmatter = "\n".join(f"{key}: {yaml_scalar(value)}" for key, value in header.items())
-    prompt = agent["developer_instructions"].strip("\n")
-    addition = SOURCE / f"{agent['name']}.{target}.md"
-    if addition.is_file():
-        prompt += "\n\n" + addition.read_text(encoding="utf-8-sig").strip()
-    return f"---\n{frontmatter}\n---\n\n{prompt}\n"
+    return render_profile(target, agent, SOURCE)
 
 
 def distributions():

@@ -1,0 +1,4 @@
+.orbit/
+__pycache__/
+tests/__pycache__/
+plugin/__pycache__/

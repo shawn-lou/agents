@@ -1,6 +1,6 @@
 # Personalized agents across projects
 
-**Status** — The [Codex Coordinator and Leader profiles](../dates/codex/README.md) and two format conversions are in place. The [dashboard prototype](../dashboard/README.md) uses sample activity.
+**Status** — The [Codex Coordinator and Leader profiles](../dates/codex/README.md) and two format conversions are in place. The [Orbit plugin](../dashboard/README.md) reads local Codex activity on demand.
 
 ## 1. One Coordinator per project, a team for each task
 
@@ -154,13 +154,11 @@ Optional [Codex Memories](https://learn.chatgpt.com/docs/customization/memories)
 
 ## 5. Local dashboard in Codex
 
-Run one optional dashboard per machine through Docker Compose. Open it beside the conversation in the [Codex built-in browser](https://learn.chatgpt.com/docs/browser). A user-level hook on the host forwards selected activity events to the local service. SQLite keeps the history in a persistent volume. Target repositories require no dashboard files, dependencies, or plugins.
+Install the optional [Orbit plugin](../dashboard/README.md) through the local marketplace. It uses a read-only stdio tool to inspect project and session metadata on demand. The Codex team can continue working when Orbit is closed or absent.
 
-Use **Global** for an overview, **Project** for one workspace and its sessions, and **Session** for one conversation's team and activity. When the user asks to open a dashboard, the Coordinator resolves a direct link for the requested scope. If it cannot identify the session reliably, it offers the project's session list. Each tab keeps its own scope even when another project is busy.
+Use **Overview** to inspect a team, **Projects** and **Sessions** to navigate the selected scope, and **Agent library** to inspect saved profiles. Pass the workspace and a reliable thread ID when available. Without a match, offer the session picker. Do not use the newest event to choose a conversation.
 
-Saved profiles come from this repository. Running instances and their observed activity come from events. A temporary Worker can appear in a session without a library entry. The dashboard never assigns work, and agents can continue when it is offline.
-
-See the [Codex dashboard design](codex-dashboard.md) for routes, project identity, data boundaries, and the distinction between opening a specific view and automatically following chat focus.
+The team view follows recorded parent relationships. Peers can communicate directly. Message direction and token counts require independent data. See the [dashboard design](codex-dashboard.md) for the local storage adapter, the interactive resource, the snapshot fallback and privacy boundaries.
 
 ## 6. Harness priorities and integration
 
@@ -208,4 +206,4 @@ Use the following scenarios to evaluate the proposed workflow.
 | Review uncovers a problem | The Leader arranges rework within scope. The Coordinator brings any expansion of the user's authorization back to the user before work proceeds. |
 | User switches from execution to discussion | Affected Workers stop making changes and report partial work. |
 | New session | A new team can recover the rationale and open questions from project records without loading every past transcript. |
-| Concurrent projects | A background event updates the relevant project's activity while the user's open dashboard stays on its chosen scope. |
+| Concurrent projects | Refreshing one project keeps the chosen session even when another project has newer activity. |

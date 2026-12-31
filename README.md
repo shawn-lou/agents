@@ -29,4 +29,4 @@ The converter copies `name` and `description` into YAML frontmatter and uses `de
 
 The Codex template selects GPT-6.3 Astra. Claude Code output selects Claude Opus 5.6. Antigravity output enables both primary and delegated use and inherits the host model. Select Gemini Neon in Antigravity for the intended v1 setup. Review any warnings about Codex-only settings, especially tool restrictions, before using a converted agent.
 
-See the [agent architecture](docs/agent-architecture.md) and [dashboard design](docs/codex-dashboard.md) for the proposed runtime workflow.
+The optional [Orbit plugin](dashboard/README.md) shows local Codex teams, communication events and usage. See the [agent architecture](docs/agent-architecture.md) and [dashboard design](docs/codex-dashboard.md) for the workflow and data boundaries.

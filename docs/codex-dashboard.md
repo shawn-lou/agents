@@ -1,103 +1,42 @@
-# Codex dashboard design
+# Orbit dashboard design
 
-**Status** — [Interactive UI prototype](../dashboard/README.md) available in Liquid Glass and Graphite. Activity is simulated. Event collection, persistence and deployment are pending.
+Orbit is distributed as a [local Codex plugin](../dashboard/README.md) through the [repository marketplace](../.agents/plugins/marketplace.json). The plugin directory is self-contained and can run from the Codex installation cache. Only Codex has a dashboard implementation. Antigravity and Claude Code remain profile formats.
 
-## 1. One local service, independent views
+## Invocation and rendering
 
-Run one dashboard on the user's computer and open it alongside any local Codex conversation. The user can ask the Coordinator to open the current project or session directly. A project switcher remains available for browsing and for cases where the current scope is unclear.
+1. The [Orbit skill](../dashboard/plugin/skills/orbit/SKILL.md) identifies the requested workspace and thread. The operator can call the read-only MCP tool for a summary or request the visual dashboard.
+2. Codex launches [the plugin entry point](../dashboard/plugin/orbit.py) through [stdio](../dashboard/plugin/.mcp.json). It reads metadata on demand. No listener, project setup, outbound request or persistent activity cache is required.
+3. The tool gives the host a concise text result, structured details for a matched team, and UI data in result metadata. The [MCP Apps resource](https://developers.openai.com/plugins/build/app-quickstart) is `ui://orbit/dashboard.html`. It contains the scripts and styles and initially contains no user data. An embedding host provides the tool result. Refresh calls the same tool with the original arguments.
+4. On clients without MCP Apps rendering, the same plugin can write a private, self-contained HTML snapshot for Codex's file preview. The file contains local navigation and data. It makes no network requests. Each new snapshot requires a new output path.
 
-The dashboard observes activity. The [Coordinator and its team](agent-architecture.md#1-one-coordinator-per-project-a-team-for-each-task) own decisions and execution. They can work with the dashboard offline and never need to send progress messages solely to maintain it.
+The [thread entrypoint](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#thread-entrypoint) registers Orbit for manual opening from the conversation's side panel. The host invokes `orbit_open_panel` with empty arguments. Orbit resolves the workspace using the supplied thread ID or asks for an absolute project path. The panel polls every ten seconds while visible. The host controls entry discovery, pinning and retention. Each conversation has its own panel.
 
-```mermaid
-flowchart LR
-    subgraph Host["Windows host"]
-        C["Local Codex sessions"] --> H["User-level hooks"]
-        H --> R["Local event collector"]
-        B["Codex browser tab"]
-        L["Codex sources and two adaptations"]
-    end
-    subgraph Docker["One Docker Compose deployment"]
-        S["Dashboard web app and API"]
-        D[("SQLite on a persistent volume")]
-        S <--> D
-    end
-    R -->|"Selected event metadata"| S
-    L -->|"Read-only access"| S
-    B <-->|"Loopback HTTP"| S
-```
+## Workspace and session identity
 
-Maintain the dashboard centrally in this agents repository. **No setup is required in target repositories.** The initial design requires no Codex plugin or cloud service.
+The absolute project path resolves to its nearest repository root. A stable project key derives from the normalized path, so directories with identical names stay separate. The current adapter includes up to 100 recent, unarchived user threads in that workspace with priority given to an explicitly requested thread. Nested Git repositories are excluded.
 
-## 2. Opening the right view
+The main thread is selected by an explicit UUID or by `CODEX_THREAD_ID` if the launcher provides it. A missing or unrelated identifier leaves a picker. Background events do not select a new conversation. Session links navigate inside the view. Copying a session ID lets the user request the same scope again.
 
-The examples use `http://127.0.0.1:3000` as the local base address. The port is configurable. The [Codex built-in browser](https://learn.chatgpt.com/docs/browser) supports a split view so the user can keep chat and the dashboard side by side.
+## Metadata boundary
 
-| User request | Example route | What the user sees |
-| --- | --- | --- |
-| “Open the global dashboard.” | `/` | Projects with recorded activity, recent sessions, and a link to the shared agent library. |
-| “Open this project's dashboard.” | `/project/agents` | Sessions for this project, recent agent activity, and the last update for each session. |
-| “Open this session's dashboard.” | `/session/s-42` | This conversation's observed agents, relationships supported by the data, and an activity timeline. |
+The [collector](../dashboard/plugin/collector.py) is an adapter for the local Codex storage layout observed during development. It expects `state_5.sqlite`, optional `thread_history_1.sqlite`, and local session records under `CODEX_HOME` or the user's `.codex` directory. These are version-dependent implementation details. Other versions, remote sessions and incomplete histories may lack data. Missing history marks the view partial. The plugin never modifies these sources or substitutes sample records on failure.
 
-Each view names its scope in the header. A session links back to its project, and a project links back to Global. Direct links should survive a refresh and be usable as bookmarks. If the Coordinator cannot open the browser directly, it can return the same link in chat.
-
-### Resolving a request
-
-1. **Project** — Resolve the current working directory (`cwd`) to a project root on the host. Use the same lookup for the Coordinator's links and incoming events. Keep a stable local key for each normalized root. A subdirectory maps to its project, and two repositories named `website` receive distinct keys. Only the key appears in the URL.
-2. **Session** — Use the current conversation's identifier when the calling context supplies it reliably. Match it to the recorded session and check its project. Where the identifier is missing or ambiguous, open the project view and offer its sessions. The newest event is never sufficient to choose a conversation.
-3. **Fallback** — If the project itself is unknown, offer the project picker. Store any mapping in local dashboard preferences. A stale link should explain which record is unavailable and offer navigation back to a known view.
-
-### Concurrent work
-
-Suppose the user is reading Session A in the Agents project while a Worker in the Website project finishes. Global and Website can update their activity. The tab showing Session A stays on Session A. Opening Website in a second tab leaves the first tab unchanged.
-
-**Each tab follows its own URL.** Opening a direct link is the default. Automatic switching when the user changes chats is a possible later enhancement. It requires a reliable signal for the conversation the user is viewing. A background hook only indicates that something happened.
-
-## 3. Local deployment and event collection
-
-- **Windows host** — Configure user-level [Codex Hooks](https://learn.chatgpt.com/docs/hooks) in `$CODEX_HOME/hooks.json` and review them in Codex. On Windows the default path is `%USERPROFILE%\.codex\hooks.json`. A small host-side collector resolves each event's project, filters the payload, and sends selected metadata to the local API.
-- **Docker Compose** — Run the web interface and API together. Publish the application port on `127.0.0.1` only. Keep SQLite data in a persistent Docker volume so recreating the container preserves history. [Docker Desktop port publishing](https://docs.docker.com/desktop/features/networking/)
-- **Browser** — Read the selected view from the API. The service can keep receiving events while the browser tab is closed. A disconnected view shows its last update and flags potentially stale data.
-
-### What the timeline can say
-
-| Input | Display | Interpretation |
-| --- | --- | --- |
-| `SessionStart` | Session started or resumed | Reuse the same session record when its identifier repeats. |
-| `SubagentStart` and `SubagentStop` | Agent activity with time and type | A stop event alone cannot establish that a task passed review. |
-| `Stop` and `SessionEnd` | Turn stopped or session ended | Keep turn completion distinct from closing the conversation. |
-| Optional tool or compaction events | Activity markers | Include only when they help the user understand progress. |
-
-Record the project key, event time, and `hook_event_name` with the available `session_id`, `turn_id`, `agent_id`, and `agent_type`. For sub-agent events, `session_id` refers to the parent session. Show a flat list when deeper relationships are uncertain. A generic agent type can cover many assignments. Display a professional role only when reliable data supplies it.
-
-Collect minimal metadata by default. Exclude prompts, transcripts, source code, tool arguments, and tool output from event storage. The activity view covers events received from configured local sessions. It cannot promise earlier history or coverage of remote environments.
-
-If the service is unavailable, the collector should return promptly and let Codex continue. Show missing or uncertain activity honestly. An absent stop event is insufficient evidence that an agent is still running.
-
-## 4. Shared agent library
-
-The read-only library works without activity events. Give the app read-only access to the three directories under [dates/](../dates/). The app does not need to mount every observed project.
-
-- List saved profiles from [dates/codex/](../dates/codex/), counting only TOML files and excluding `_template.toml`. Explain incomplete definitions. Show “No saved agents yet” only when the source library is empty.
-- Selecting a profile shows the Codex TOML as the editable source of truth, including its `developer_instructions`. Display optional additions alongside the matching [Antigravity](../dates/antigravity/) and [Claude Code](../dates/claude-code/) adaptations.
-- Show source validation for Codex and build status for the two generated profiles. Reuse the comparison logic in [build.py](../build.py) to distinguish current, missing, outdated, unexpected, and unchecked files. A Codex profile can be usable before either conversion. A matching file alone cannot prove installation.
-- Offer a copyable request to create or revise a profile through the Coordinator. Temporary agents appear in activity without becoming saved profiles.
-
-## 5. Checks before rollout
-
-First validate the read-only library against the repository. Then add host events and exercise the three dashboard views together. These scenarios describe acceptance criteria for future implementation.
-
-| Scenario | Expected behavior |
+| View | Evidence and limits |
 | --- | --- |
-| Two sessions in one project | The project lists both. Each direct session link shows only its own activity. |
-| Two repositories share a name | Their records stay separate, including activity from nested working directories. |
-| Another project runs in the background | The visible tab stays on the selected URL. |
-| Current session ID is unavailable | The Coordinator opens the project list of sessions and lets the user choose. |
-| No saved agents, one temporary Worker | The library is empty and the session still shows the observed Worker. |
-| One Codex TOML before its first build | One agent is visible. The source can be inspected and both adaptations show as missing. |
-| Dashboard offline or restarted | Codex continues. Existing history survives container recreation with its volume. Gaps remain visible where detectable. |
+| Team | Explicit spawn edges identify parents. Coordinator labels the main thread by convention when no role is recorded. Missing roles on other agents use a generic label. Unknown relationships in the view are shown separately. |
+| Messages | Completed assignment, send and follow-up records with same-team sender and receiver IDs. A lifecycle event alone cannot establish message direction or delivery. Message text, user prompts, tool arguments and tool output are omitted. |
+| Usage | The most recent complete token count found in the last 8 MiB of a matching rollout. Input plus output counts each category once. This is cumulative usage, not billing. The context percentage is an estimate from the last request. |
+| Activity | Observed thread creation, turn boundaries, tool events, compaction and collaboration markers. A completed turn cannot establish the end of a session or acceptance of an agent's work. |
+| Library | Read-only validation against the [shared renderer](../dashboard/plugin/agent_format.py). The plugin reads profile data as files and never executes the target project's code. Profile bodies require local snapshot opt-in. |
 
-## 6. Later options
+## Interface
 
-Validate advanced features separately. The [Codex App Server](https://learn.chatgpt.com/docs/app-server) is a candidate for richer thread information. Access to the desktop app's existing conversations, focus changes, complete message history, exact token usage, and agent controls needs verification before any of those features can be promised.
+Orbit uses the subagent thread UUID to select the desktop identicon. The [local adapter](../dashboard/plugin/avatars.py) matches the 28 dark icons observed in desktop build 26.1218.102019 by content digest. It reads only the resource index and matching SVGs from the installed application's `webview.asar`. It never executes desktop code. A future palette or mapping change may require an adapter update. Different threads can share a slot, so identity and filtering always use the thread ID.
 
-Other candidates include a view for inspecting and correcting project knowledge with source links, prompt editing, selective rebuilds, version history, and a playground. Keep Codex as the first activity source. Antigravity could later feed the same views. Retain the Claude Code distribution while deferring dedicated integration work.
+The plugin package contains no desktop artwork. Only the UI resource and generated private snapshots contain local icons, with snapshots limited to the team's selected slots. The model-facing tool result carries slot numbers only. The static demo has no local resource access.
+
+The Team tab leads with the organization. A narrow Codex panel starts with the indented list. A wide panel uses a top-down tree with siblings side by side. Both layouts share the same agent IDs and preserve expanded nodes while switching. Messages and Usage can span all included sessions in the project. Instance IDs separate agents with the same role. The activity chart and recent session list below the team honor a separate time range.
+
+## Verification
+
+Test plugin discovery, skill loading, stdio initialization, tool calls and resource reads in an isolated Codex home. Exercise the resource in an MCP Apps host or a test bridge. Verify the private snapshot independently in a local browser. Include missing usage, no thread match, a nested team, cross-session recipients, malformed trailing tokens, retained expanded nodes and unavailable history. Record host-specific rendering limitations separately from protocol tests.
