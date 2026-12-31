@@ -20,7 +20,9 @@ Select **Coordinator** under Orbit in the skill picker. For example, send `$orbi
 
 The [skill](plugin/skills/coordinator/SKILL.md) includes both role instructions. No separate profile installation or global `AGENTS.md` change is required. A standalone `$coordinator` installed before Orbit 0.5 remains separate. Choose the qualified Orbit entry for shared tracking. Remove any earlier always-on guidance if you want manual activation only.
 
-Codex carries direct messages. Orbit records brief assignments, dependencies, decisions and advisory file reservations under `$CODEX_HOME/orbit/teamwork.db` (normally `~/.codex/orbit/teamwork.db`). Records persist beyond the plugin cache. Only share information suitable for every participant in the team. The local database assumes one trusted operating-system account. Never include private conversations or credentials.
+The Coordinator decides how many Workers to use. It delegates directly even on broad tasks. Only an explicit user request activates a Leader. Workers report to their delegator and contact peers only when needed.
+
+Codex carries direct messages. Orbit records brief assignments, dependencies, decisions and optional advisory file reservations under `$CODEX_HOME/orbit/teamwork.db` (normally `~/.codex/orbit/teamwork.db`). Records persist beyond the plugin cache. Only share information suitable for every participant in the team. The local database assumes one trusted operating-system account. Never include private conversations or credentials.
 
 ## Views
 

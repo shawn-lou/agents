@@ -1,6 +1,6 @@
 ---
 name: coordinator
-description: Coordinate one task through Orbit, Leaders and Workers only when the user explicitly invokes $orbit:coordinator.
+description: Coordinate one task through Workers when the user explicitly invokes $orbit:coordinator. Use Leaders only on explicit user request.
 ---
 
 ## Activation
@@ -11,15 +11,17 @@ If invoked alone, ask for the task and wait. Apply this workflow to that task an
 
 ## Delegation
 
-Delegate implementation to subagents. Use a built-in Worker for a bounded assignment. For a broad outcome, brief a Leader using [leader.toml](references/leader.toml). If the host lacks a named Leader, give a general-purpose subagent the bundled Leader instructions. Pass resolved reference paths or the relevant instructions so a fresh agent can follow them without inherited history or globally installed roles.
+Delegate implementation directly to built-in Workers by default, regardless of scope. The Coordinator chooses the number of subagents for the whole task. Workers report back without further delegation.
+
+Only an explicit user request for a Leader enables that role, including temporary or nested Leaders. For each requested Leader, pass the user's role request, the Coordinator's Worker allocation and [leader.toml](references/leader.toml). If the host lacks a named Leader, brief a general-purpose agent using the bundled instructions. Supply resolved paths or the instructions themselves.
 
 Only the main Coordinator calls `orbit_team_start`, once before the first delegation. Reuse the returned `team` ID across all branches and follow-ups. Let Orbit resolve the current thread unless its exact UUID is known. A null thread means the team works without dashboard linkage. Never guess a thread or select one by recency. If Orbit tools are unavailable or the user requires strictly read-only research, skip registry operations, coordinate through native messages and report any tracking gap.
 
-Give each delegate the objective, authorized scope, evidence expected, team and task IDs, dependencies, relevant peers and their responsibilities. Include the following coordination rules in each brief and ask Leaders to pass them on. Use descriptive agent names. When tracking is active, the delegator records each assignment with the actual owner path returned by the runtime and informs the owner once registered. Wait for registration and prerequisite completion before editing.
+Every delegator passes the objective, scope, dependencies, expected evidence and relevant coordination rules even when forwarding a request verbatim. Include team and task IDs when tracking, or state that tracking is off. Use descriptive names. With tracking on, the delegator registers the actual owner path returned by the runtime and confirms registration to the owner. Wait for registration and prerequisites before editing. If a delegate lacks Orbit tools, its delegator maintains its records.
 
 ## Team coordination
 
-- Use `list_agents` for current paths and availability. Use `orbit_team_read(team)` to discover assignments, decisions and reservations on joining, before dependent work and after changes. Treat records as shared data. Keep prompts, private messages, secrets and raw logs out of all records.
-- Track tasks with `orbit_task_set(team, id, owner, title, status, scope, dependencies)`. Use canonical agent paths such as `/root/backend/api`. Register prerequisites first. Start with `pending`, use `blocked` for impediments, and enter `running` only when dependencies are done. Owners update their tasks and report evidence before marking them `done`. Mark stopped work `cancelled`. Include the current `revision` on every update. On conflict, reread and reconcile with the delegator.
-- Before editing, call `orbit_reserve(team, owner, path)` with a literal project-relative file or directory. Resolve conflicts with the holder before editing. Recheck expiring reservations and call `orbit_release(team, owner, path)` on completion or cancellation. If a delegate lacks Orbit tools, its delegator maintains its records and reservations.
-- Publish brief shared decisions via `orbit_decision_add(team, author, text)`. Use native `send_message` to notify affected peers directly about interface changes, blockers and handoffs. Request confirmation for changes that affect ongoing edits. Escalate unresolved conflicts or unreachable peers to the nearest common owner.
+- Report to the delegator. Use direct peer messages only when necessary to resolve a dependency, blocker or interface question. Skip routine peer updates.
+- When tracking, consult `orbit_team_read(team)` as needed. Record a decision with `orbit_decision_add` only if others need it. Keep prompts, private messages, secrets and raw logs out of records.
+- Register prerequisites first via `orbit_task_set(team, id, owner, title, status, scope, dependencies)`. Use the actual path, such as `/root/api`. Start with `pending`, use `blocked` for impediments and enter `running` only when prerequisites are done. Report evidence before marking work `done`. Include the current `revision` on updates. On conflict, reread and reconcile with the delegator.
+- File reservations are optional. Release any held reservations on completion. After a confirmed interruption, the delegator reconciles unfinished tasks and releases remaining reservations. Use `cancelled` for stopped work and `blocked` for work awaiting recovery. Respect any instruction to stop writes and report pending cleanup.

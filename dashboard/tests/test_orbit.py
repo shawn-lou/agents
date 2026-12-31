@@ -109,7 +109,14 @@ class OrbitTests(unittest.TestCase):
         result = self.call(thread=MAIN)[-1]
         self.assertTrue(result["structuredContent"]["partial"])
         self.assertEqual(len(result["structuredContent"]["agents"]), 3)
-        self.assertTrue(result["_meta"]["orbit"]["sessions"][0]["tasksUnavailable"])
+        data = result["_meta"]["orbit"]
+        self.assertTrue(data["sessions"][0]["tasksUnavailable"])
+        self.assertTrue(data["tasksUnavailable"])
+        self.assertFalse(data["historyUnavailable"])
+        (self.home / "thread_history_1.sqlite").rename(self.home / "unavailable")
+        both = self.call(thread=MAIN)[-1]["_meta"]["orbit"]
+        self.assertTrue(both["tasksUnavailable"])
+        self.assertTrue(both["historyUnavailable"])
 
     def test_live_tasks_follow_session_and_exclude_private_fields(self):
         # Each call starts a new process, like agents opening their own stdio transport.
@@ -290,11 +297,16 @@ class OrbitTests(unittest.TestCase):
     def test_unmatched_thread_and_missing_history(self):
         self.env["CODEX_THREAD_ID"] = OTHER
         (self.home / "thread_history_1.sqlite").rename(self.home / "unavailable")
-        summary = self.call()[-1]["structuredContent"]
+        result = self.call()[-1]
+        summary = result["structuredContent"]
+        self.assertTrue(result["_meta"]["orbit"]["historyUnavailable"])
+        self.assertFalse(result["_meta"]["orbit"]["tasksUnavailable"])
         self.assertIsNone(summary["focus"])
         self.assertTrue(summary["partial"])
         self.assertEqual(summary["agents"], [])
-        self.assertTrue(self.call(thread="invalid")[-1]["isError"])
+        error = self.call(thread="invalid")[-1]
+        self.assertTrue(error["isError"])
+        self.assertEqual(error["_meta"]["scope"], {"project": str(self.project), "thread": "invalid"})
 
     def test_snapshot_and_profile_opt_in(self):
         path = self.home / "snapshot.html"

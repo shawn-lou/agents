@@ -151,7 +151,11 @@ def set_task(db, team, args):
             pending.extend(current[dep]["dependencies"])
     if record["status"] in ("running", "done") and any(current[d]["status"] != "done" for d in deps):
         raise ValueError("Complete dependencies before running or finishing this task.")
-    if record["status"] != "done" and any(
+    definition_changed = old.get("status") == "done" and (
+        record["title"] != old["title"] or record["scope"] != old["scope"]
+        or set(deps) != set(old["dependencies"])
+    )
+    if (record["status"] != "done" or definition_changed) and any(
         key in t["dependencies"] and t["status"] in ("running", "done") for t in current.values()
     ):
         raise ValueError("Pause or reopen dependent tasks first.")

@@ -83,6 +83,28 @@ class TeamworkTests(unittest.TestCase):
         self.assertEqual(result["task"]["dependencies"], ["api"])
         self.reject("task_set", **task, revision=2)
 
+    def test_consumed_prerequisite_cannot_change_until_consumer_reopens(self):
+        for status in ("running", "done"):
+            for change in (dict(title="Import API"), dict(scope="v2"), dict(dependencies=["spec"])):
+                with self.subTest(status=status, change=change):
+                    self.check_consumed_prerequisite(status, change)
+
+    def check_consumed_prerequisite(self, status, change):
+        team = self.start()
+
+        def save(**fields):
+            return self.ok("task_set", team=team, **fields)["task"]
+
+        save(id="spec", owner="/root", title="Requirements", status="done")
+        api = save(id="api", owner="/root/api", title="Export API", scope="v1", status="done")
+        app = save(id="app", owner="/root/app", title="Export page", status=status, dependencies=["api"])
+        rejected = self.call("task_set", team=team, **dict(api, **change))
+        self.assertTrue(rejected.get("isError"), rejected)
+        self.assertIn(api, self.ok("team_read", team=team)["tasks"])
+        save(**dict(app, status="pending"))
+        revised = save(**dict(api, **change, status="pending"))
+        self.assertEqual(revised, dict(api, **change, status="pending", revision=2))
+
     def test_revision_and_reservation_races(self):
         team = self.start()
         task = dict(team=team, id="tests", status="pending", title="Run tests")

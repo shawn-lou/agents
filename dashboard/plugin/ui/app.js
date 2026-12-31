@@ -284,7 +284,7 @@ function menuContent(kind) {
   if (kind === 'snapshot' && live) return `<h3>Orbit ${html(root.dataset.version)} · ${source.status}</h3>
     <p>${source.observed ? 'Collected ' + new Date(source.observed).toLocaleString() : 'No snapshot received.'}</p>
     <p>${source.status === 'Stale' ? 'Showing the last successful reading. Retrying automatically.' :
-      source.status === 'Partial' ? 'Activity history is unavailable.' :
+      source.status === 'Partial' ? source.partialReason :
       embedded ? 'Checks every 10 seconds while visible.' : 'Run Orbit again for a new snapshot.'}</p>
     <p>Coordinator labels the main thread by convention. Context is estimated from the last request. Message bodies stay private.</p>`;
   if (kind === 'snapshot') return `<h3>Demo snapshot</h3><p>Dec 30, 2026 · 18:00</p>
@@ -555,6 +555,10 @@ function loadDashboard(data, scope) {
   source.observed = data.observed;
   source.scope = scope;
   source.status = data.partial ? 'Partial' : embedded ? 'Live' : 'Snapshot';
+  source.partialReason = [
+    data.historyUnavailable && 'Activity history is unavailable.',
+    data.tasksUnavailable && 'Task data is unavailable.',
+  ].filter(Boolean).join(' ') || 'Some data is unavailable.';
   library = data.library;
   renderShell();
   refreshPage();
@@ -569,6 +573,7 @@ function chooseProject(note) {
     <p>${html(note)}</p>
     <label>Project directory<input required autocomplete="off" placeholder="Absolute path"></label>
     <button type="submit">Open project</button></form>`;
+  $('#project-form input').value = source.scope?.project || '';
   $('#project-form').onsubmit = event => {
     event.preventDefault();
     const project = $('#project-form input').value.trim();
@@ -579,7 +584,7 @@ function chooseProject(note) {
 }
 
 function unavailable() {
-  if (threadPanel && !source.observed) return chooseProject('Unable to read this project. Check the directory and local Codex index.');
+  if (threadPanel && !source.observed && source.scope) return chooseProject('Unable to read this project. Check the directory and local Codex index.');
   source.status = source.observed ? 'Stale' : 'Offline';
   if (!source.observed || !interacting()) renderShell();
   if (!source.observed) renderPage();
@@ -588,6 +593,7 @@ function unavailable() {
 // MCP Apps communicates with the embedding host. A snapshot has no bridge.
 let requestId = 0;
 let pending;
+let initialized = false;
 const refreshMs = 10000;
 let refreshTimer;
 let inView = true;
@@ -599,7 +605,7 @@ function interacting() {
 
 function scheduleRefresh(delay = refreshMs) {
   clearTimeout(refreshTimer);
-  if (!embedded || !source.observed || !source.scope || pending || document.hidden || !inView) return;
+  if (!embedded || (!source.observed && source.status !== 'Offline') || pending || document.hidden || !inView) return;
   refreshTimer = setTimeout(() => {
     if (document.hidden || !inView) return;
     if (interacting()) return scheduleRefresh(1000);
@@ -631,10 +637,18 @@ function request(method, params) {
 }
 
 function requestRefresh() {
-  if (!embedded || !source.scope || pending) return;
+  if (!embedded || pending) return;
   clearTimeout(refreshTimer);
   $('[data-action="refresh"]').disabled = true;
-  request('tools/call', {name: 'orbit_get_dashboard', arguments: source.scope});
+  if (!initialized) return initialize();
+  request('tools/call', source.scope
+    ? {name: 'orbit_get_dashboard', arguments: source.scope}
+    : {name: 'orbit_open_panel', arguments: {}});
+}
+
+function initialize() {
+  request('ui/initialize', {protocolVersion:'2026-01-26',
+    appInfo:{name:'orbit',version:root.dataset.version}, appCapabilities:{}});
 }
 
 function startBridge() {
@@ -652,15 +666,20 @@ function startBridge() {
     if (event.source !== window.parent || rpc?.jsonrpc !== '2.0') return;
     let result, scope;
     if (rpc.method === 'ui/notifications/tool-result') {
-      if (pending?.method === 'tools/call') finishRequest();
+      // Host notifications have no request ID. Only use one to bootstrap the view.
+      if (pending?.method === 'tools/call' || source.observed || source.scope || threadPanel) return;
       result = rpc.params;
     } else if (pending && rpc.id === pending.id && !rpc.method) {
       const {method} = pending;
       finishRequest();
       if (method === 'ui/initialize') {
-        if (rpc.error) return unavailable();
+        if (rpc.error) {
+          unavailable();
+          return scheduleRefresh();
+        }
+        initialized = true;
         window.parent.postMessage({jsonrpc:'2.0', method:'ui/notifications/initialized', params:{}}, '*');
-        if (source.observed) visibilityChanged();
+        if (source.observed || source.status === 'Offline') visibilityChanged();
         return;
       }
       scope = source.scope;
@@ -673,6 +692,7 @@ function startBridge() {
         threadPanel = true;
         return chooseProject('Codex did not identify a local workspace for this conversation.');
       }
+      if (!source.scope && result?._meta?.scope?.project) source.scope = result._meta.scope;
       if (!result?._meta?.orbit || result.isError) return unavailable();
       if (result._meta.panel) threadPanel = true;
       loadDashboard(result._meta.orbit, scope || result._meta.scope);
@@ -682,8 +702,7 @@ function startBridge() {
       scheduleRefresh();
     }
   });
-  request('ui/initialize', {protocolVersion:'2026-01-26',
-    appInfo:{name:'orbit',version:root.dataset.version}, appCapabilities:{}});
+  initialize();
 }
 
 if (root.dataset.source === 'snapshot') {

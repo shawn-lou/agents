@@ -12,7 +12,7 @@ Develop each agent in English as a native Codex TOML file. Use that file directl
 
 For on-demand use, install [Orbit](dashboard/README.md) from this repository's marketplace. One plugin provides the dashboard, the explicit Coordinator skill, both role instructions and local task coordination. Opening the dashboard leaves ordinary chats alone.
 
-The [native project setup](dates/codex/README.md#use-the-coordinator-in-a-project) is an alternative for projects that deliberately enable coordination by default. Workers use the built-in general-purpose agent.
+The [native project setup](dates/codex/README.md#use-the-coordinator-in-a-project) is an alternative for projects that deliberately enable coordination by default. The Coordinator chooses how many built-in Workers to use. Leaders require an explicit user request.
 
 ## Create an agent
 

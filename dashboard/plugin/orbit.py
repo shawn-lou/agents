@@ -77,6 +77,8 @@ def collect(project, thread=None, include_text=False):
     home = codex_home()
     selected = thread or os.environ.get("CODEX_THREAD_ID")
     data = Collector(home, [project], selected).collect()
+    data["historyUnavailable"] = data["partial"]
+    data["tasksUnavailable"] = False
     for session in data["sessions"]:
         for agent in session["agents"]:
             if agent["parentId"] is not None:
@@ -123,6 +125,7 @@ def attach_tasks(data):
         tasks = teamwork.previews(codex_home(), [s["id"] for s in sessions])
     except (OSError, ValueError, sqlite3.Error):
         data["partial"] = True
+        data["tasksUnavailable"] = True
         for session in sessions:
             session["tasksUnavailable"] = True
         return
@@ -143,7 +146,8 @@ def call_tool(params):
                         "_meta": {"chooseProject": True}}
         data = collect(args.get("project"), args.get("thread"))
     except (OSError, ValueError, sqlite3.Error):
-        return {"isError": True, "content": [{"type": "text", "text":
+        return {"isError": True, "_meta": {"scope": args or None, "panel": panel},
+                "content": [{"type": "text", "text":
             "Cannot read Codex activity. Check the absolute workspace path, thread UUID, local Codex index and CODEX_HOME."}]}
     attach_tasks(data)
     target = next((s for s in data["sessions"] if s["id"] == data["focus"]), None)

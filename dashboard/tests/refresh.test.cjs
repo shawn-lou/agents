@@ -6,13 +6,15 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const script = fs.readFileSync(path.join(__dirname, '../plugin/ui/app.js'), 'utf8');
-const bridge = script.slice(script.indexOf('function loadDashboard('));
+const bridge = script.slice(script.indexOf('function menuContent('), script.indexOf('function sessionMenu(')) +
+  script.slice(script.indexOf('function loadDashboard('));
 
-function fixture(mode = 'mcp', panel = false) {
+function fixture(mode = 'mcp', panel = false, initial) {
   let now = 100000, serial = 0, renders = 0;
   const timers = new Map(), listeners = {}, sent = [];
   const dom = {
     '#popover': {hidden: true}, '#dialog': {open: false},
+    '#main': {}, '#project-form': {}, '#project-form input': {value: '/workspace'},
     '[data-action="refresh"]': {disabled: false},
     '#orbit-data': {textContent: JSON.stringify({observed: now, library: {}})},
   };
@@ -20,7 +22,8 @@ function fixture(mode = 'mcp', panel = false) {
   const on = (event, cb) => { listeners[event] = cb; };
   const page = {
     setTimeout(fn, ms) { timers.set(++serial, {fn, at: now + ms}); return serial; },
-    clearTimeout: id => timers.delete(id), Date: {now: () => now}, $: key => dom[key],
+    clearTimeout: id => timers.delete(id), Date: class extends Date { static now() {return now;} },
+    $: key => dom[key], html: String, live: mode !== 'demo',
     root: {dataset: {source: mode, version: 'test'}}, source: {observed: null, scope: null},
     threadPanel: false, embedded: mode === 'mcp',
     document: {hidden: false, activeElement: {matches: () => false}, addEventListener: on},
@@ -46,7 +49,7 @@ function fixture(mode = 'mcp', panel = false) {
   const reply = (id = sent.at(-1).id) => deliver({id, result: result()});
   if (page.embedded) {
     deliver({id: 1, result: {}});
-    deliver({method: 'ui/notifications/tool-result', params: result()});
+    deliver({method: 'ui/notifications/tool-result', params: initial ?? result()});
   }
   return {page, advance, listeners, deliver, reply, dom, scope, sent, get renders() {return renders;},
     get calls() {return sent.filter(x => x.method === 'tools/call');}};
@@ -74,6 +77,67 @@ for (const panel of [false, true]) {
     assert.equal(h.page.source.status, 'Live');
   });
 }
+
+test('an initial failure without scope can retry the panel and recover', () => {
+  const h = fixture('mcp', true, {isError: true});
+  h.page.requestRefresh();
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0].params.name, 'orbit_open_panel');
+  h.reply();
+  assert.equal(h.page.source.status, 'Live');
+  h.advance(10000);
+  assert.equal(h.calls[1].params.name, 'orbit_get_dashboard');
+  assert.deepEqual(h.calls[1].params.arguments, h.scope);
+});
+
+test('an initial failure with scope retries the original project automatically', () => {
+  const scope = {project: '/requested', thread: 'requested'};
+  const h = fixture('mcp', false, {isError: true, _meta: {scope}});
+  h.advance(10000);
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0].params.name, 'orbit_get_dashboard');
+  assert.deepEqual(h.calls[0].params.arguments, scope);
+});
+
+test('a manual project choice can be corrected after a failed request', () => {
+  const h = fixture('mcp', true, {_meta: {chooseProject: true}});
+  const submit = project => {
+    h.dom['#project-form input'].value = project;
+    h.dom['#project-form'].onsubmit({preventDefault() {}});
+  };
+  submit('/missing');
+  h.deliver({id: h.calls[0].id, result: {isError: true}});
+  submit('/workspace');
+  assert.equal(h.calls[1].params.arguments.project, '/workspace');
+  h.reply();
+  assert.equal(h.page.source.status, 'Live');
+});
+
+test('a late host notification cannot replace the active session or consume its refresh', () => {
+  const h = fixture('mcp', true);
+  h.advance(10000);
+  const stale = {orbit: {observed: 90000, focus: 'old'}, scope: {project: '/old', thread: 'old'}};
+  h.deliver({method: 'ui/notifications/tool-result', params: {_meta: stale}});
+  assert.equal(h.page.source.focus, 'current');
+  h.reply(h.calls[0].id);
+  assert.equal(h.page.source.observed, 110000);
+  h.advance(10000);
+  assert.deepEqual(h.calls[1].params.arguments, h.scope);
+});
+
+test('partial status identifies only the unavailable data sources', () => {
+  for (const [historyUnavailable, tasksUnavailable] of [[true, false], [false, true], [true, true]]) {
+    const orbit = {observed: 100000, partial: true, historyUnavailable, tasksUnavailable};
+    const h = fixture('mcp', false, {_meta: {orbit, scope: {project: '/workspace'}}});
+    const help = h.page.menuContent('snapshot');
+    assert.equal(/history/i.test(help), historyUnavailable);
+    assert.equal(/task/i.test(help), tasksUnavailable);
+    h.advance(10000);
+    h.reply();
+    assert.equal(h.page.source.status, 'Live');
+    assert.doesNotMatch(h.page.menuContent('snapshot'), /unavailable/i);
+  }
+});
 
 test('hidden tabs and offscreen embeds pause, and open menus are not replaced', () => {
   const h = fixture();

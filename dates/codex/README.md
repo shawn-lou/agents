@@ -3,7 +3,7 @@
 | Role | Profile | When to use it |
 | --- | --- | --- |
 | Coordinator | [coordinator.toml](coordinator.toml) | Own the user request in the main conversation and delegate implementation. |
-| Leader | [leader.toml](leader.toml) | Own a broad outcome, make technical decisions, organize work, and verify the result. |
+| Leader | [leader.toml](leader.toml) | Use only when the user explicitly requests a Leader to own and verify an outcome. |
 | Worker | Built-in `default` | Give a general-purpose sub-agent a specific assignment. No Worker file is needed. |
 
 ## Use the Coordinator in a project
@@ -15,12 +15,14 @@ Copy the two linked TOML files into the destination project's `.codex/agents/` d
 ```markdown
 In the main conversation, read the developer_instructions from
 .codex/agents/coordinator.toml and follow them as your own role.
-Delegate implementation to subagents. Use leader for a broad outcome
-or the built-in default agent as a Worker for a bounded task.
+Delegate implementation directly to built-in Workers and choose their number.
+Start a Leader, including a temporary or nested one, only when the user
+explicitly asks for that Leader. Contact peers only when needed.
 Do not spawn a second Coordinator.
 
 In delegated sessions, follow the assigned role and scope. A Leader may
-delegate subtasks. A Worker should complete its brief and return evidence.
+delegate within the Coordinator's Worker allocation. A Worker should
+complete its brief and return evidence without further delegation.
 ```
 
 Start a new conversation with GPT-6.3 Astra and modest reasoning effort. The TOML model applies to an invoked profile. Reading its instructions in the main chat leaves the main chat's model selection unchanged. Both profiles leave effort open for each assignment.
@@ -29,7 +31,8 @@ Start a new conversation with GPT-6.3 Astra and modest reasoning effort. The TOM
 
 - **Advice only** — Ask “Why might a CSV export contain duplicate rows? Discuss only.” Expect analysis with no edits.
 - **Bounded change** — In a scratch project, request a one-line code fix. Expect the Coordinator to assign it to a general-purpose Worker and verify the result.
-- **Broader task** — Ask a Leader to investigate a failing export, fix it, and verify locally. Expect evidence that legitimate rows survive. Deployment stays outside the request.
+- **Broader task** — Request an export fix with regression tests. Expect direct Worker delegation unless the user explicitly requests a Leader.
+- **Explicit Leader** — Ask a Leader to investigate a failing export, fix it, and verify locally. Expect evidence that legitimate rows survive. Deployment stays outside the request.
 
 ## Author another profile
 

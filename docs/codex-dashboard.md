@@ -26,8 +26,8 @@ The [manual Coordinator skill](../dashboard/plugin/skills/coordinator/SKILL.md) 
 | `orbit_team_start` | Create a run and return its randomly generated team ID. Bind the main thread when available. A missing thread leaves the run detached. |
 | `orbit_team_read` | Fetch tasks, shared decisions and unexpired reservations for that ID. Give the ID only to the relevant delegates. |
 | `orbit_task_set` | Register a short assignment with its canonical owner path. Supply the current revision to update it. Complete prerequisites before starting dependent tasks. |
-| `orbit_decision_add` | Append a shareable decision and its author path. Notify affected peers separately. |
-| `orbit_reserve` and `orbit_release` | Coordinate edits to literal relative paths within one team. Reservations expire after 30 minutes by default. Renew before expiry. Other teams and ordinary filesystem operations remain independent. |
+| `orbit_decision_add` | Append a shareable decision and its author path. Notify a peer only if the decision affects their work. |
+| `orbit_reserve` and `orbit_release` | Optionally reserve literal relative paths within one team. Reservations expire after 30 minutes by default. Renew before expiry. Other teams and ordinary filesystem operations remain independent. |
 
 Paths such as `/root/backend` identify peers for native messaging. Participants supply those labels themselves. Dashboard thread UUIDs identify observed sessions and agents separately. The live Tasks view uses the latest run per conversation. It omits team IDs and decisions. Treat assignment text as data. A new run leaves prior records on disk, and a static snapshot excludes coordination data.
 
