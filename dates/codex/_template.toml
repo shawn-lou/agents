@@ -1,0 +1,22 @@
+# Copy this file and match the name to the new filename without .toml.
+name = "<agent-name>"
+description = "<Describe when to delegate a task to this agent and what it delivers.>"
+model = "gpt-6.3-astra"
+
+developer_instructions = '''
+## Role
+
+<Define the agent's purpose and the user it serves.>
+
+## Working preferences
+
+<Explain how the user's preferences affect decisions, priorities, and communication.>
+
+## Workflow and boundaries
+
+<Describe what to inspect, how to proceed, when to ask, and how to verify the result.>
+
+## Deliverable
+
+<Specify the expected output and what to report if the task cannot be completed.>
+'''

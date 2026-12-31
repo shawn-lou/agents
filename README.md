@@ -1,2 +1,32 @@
-# Agents
-Custom Agents
+# Personalized agents
+
+Develop each agent in English as a native Codex TOML file. Use that file directly in Codex. The build converts it into two Markdown profiles.
+
+| Directory | Purpose | Project installation path |
+| --- | --- | --- |
+| [dates/codex/](dates/codex/) | Editable [Codex](https://learn.chatgpt.com/docs/agent-configuration/subagents) source | `.codex/agents/` |
+| [dates/antigravity/](dates/antigravity/) | Generated [Antigravity](https://antigravity.google/docs/subagents/) Markdown | `.agents/agents/` |
+| [dates/claude-code/](dates/claude-code/) | Generated [Claude Code](https://code.claude.com/docs/en/sub-agents) Markdown | `.claude/agents/` |
+
+## Use the existing agents
+
+Follow the [Codex project setup](dates/codex/README.md#use-the-coordinator-in-a-project) to use [Coordinator](dates/codex/coordinator.toml) in the main chat and delegate whole outcomes to [Leader](dates/codex/leader.toml). Workers use the built-in general-purpose agent.
+
+## Create an agent
+
+Describe the role, preferences, and desired result in a new project session. The assistant will use [AGENTS.md](AGENTS.md) to create and validate the agent. You can also edit the source directly.
+
+1. Copy [the Codex template](dates/codex/_template.toml) to `dates/codex/<agent-name>.toml`. Use lowercase letters, digits, and single hyphens. The name `readme` is reserved.
+2. Set `name` to the filename without the extension. Describe when to delegate in `description` and write the full English prompt in `developer_instructions`. Replace all placeholders.
+3. Run `python build.py` with Python 3.11 or later. Run `python build.py --check` to detect missing, outdated, or unexpected Markdown without writing files.
+4. Review the TOML and both generated files. After a rename or removal, review and remove obsolete outputs reported by the check.
+
+For example, `dates/codex/editor.toml` produces `dates/antigravity/editor.md` and `dates/claude-code/editor.md`. The build never rewrites the Codex file. To install, copy the individual profile for your harness into the destination path above. Leave the template, README files, and optional additions here. Building never installs agents.
+
+## Platform differences
+
+The converter copies `name` and `description` into YAML frontmatter and uses `developer_instructions` as the Markdown body. Keep shared instructions portable. To append guidance for one target, place `editor.antigravity.md` or `editor.claude-code.md` beside `editor.toml`. The build reads these additions only for the matching target.
+
+The Codex template selects GPT-6.3 Astra. Claude Code output selects Claude Opus 5.6. Antigravity output enables both primary and delegated use and inherits the host model. Select Gemini Neon in Antigravity for the intended v1 setup. Review any warnings about Codex-only settings, especially tool restrictions, before using a converted agent.
+
+See the [agent architecture](docs/agent-architecture.md) and [dashboard design](docs/codex-dashboard.md) for the proposed runtime workflow.
