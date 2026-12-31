@@ -32,7 +32,7 @@ Codex carries direct messages. Orbit records brief assignments, dependencies, de
 
 Each new Coordinator shows the eligible runtimes, model and effort choices, Worker limits and shared Session capacity. Choose **Keep and continue**, **Change settings**, or type “Limit this Coordinator to two Workers and proceed.” Confirmation applies to the settings you saw. Orbit keeps your task and waits for confirmation before creating a team or delegating. If you invoked the skill alone, include your task in the reply. Direct follow-ups reuse that Coordinator.
 
-In the live **Delegation** panel, select the Coordinator, review the proposed changes and save. A save takes effect when you next message that Coordinator. Saving during startup still requires confirmation of the revised settings. Selecting a different Coordinator in the panel leaves the chat target unchanged. Address the intended Coordinator by reference in chat. You can also change settings directly in that message before dispatch. Running turns keep their settings. Existing Workers retain their model and effort.
+On the live dashboard, open **Overview → Team** and click **Delegation** to expand settings. Select the Coordinator, review the proposed changes and save. Collapsing the panel keeps your draft while the dashboard stays open. A save takes effect when you next message that Coordinator. Saving during startup still requires confirmation of the revised settings. Selecting a different Coordinator in the panel leaves the chat target unchanged. Address the intended Coordinator by reference in chat. You can also change settings directly in that message before dispatch. Running turns keep their settings. Existing Workers retain their model and effort.
 
 To seed new Coordinators, create `$CODEX_HOME/orbit/settings.toml` (normally `~/.codex/orbit/settings.toml`). For example, allow four distinct Workers across all branches, with two working at once.
 
@@ -57,30 +57,38 @@ For teams linked to a Coordinator, task records and Session receipts survive a p
 
 Orbit exposes 17 MCP tools by default, including `orbit_coordinator`, the app's `orbit_settings_save` and six session tools. Discovery starts no model and installs nothing. Running an independent session consumes model usage and requires a signed-in `codex` on PATH with access to the selected model (default `gpt-6.3-astra`). Use a trusted local account.
 
-1. In an activated dedicated virtual environment, run `python -m pip install openai-codex==0.180.0`. Launch Codex from that shell. Verify that the plugin's `python3 -m pip show openai-codex` reports version `0.180.0` from the same environment.
-2. To use Native only, skip SDK installation, set `ORBIT_SESSIONS=0` in the environment that launches Codex and restart the host. This leaves 11 tools. The process shares three active Session turns across teams by default. Set a positive `ORBIT_SESSION_LIMIT` before launch or specify `limits.session_turns` in the personal file. When both are set, the lower ceiling applies.
-3. Try `$orbit:coordinator Use an independent session to check these export rows for duplicate pairs: A/west, B/west, A/east, A/west. Report the matching row numbers.`
+Set up the SDK once per Codex home. The plugin starts with `python3`, then looks for a Python 3.11+ virtual environment with `openai-codex==0.180.0` under `$CODEX_HOME/orbit/venv` (default `~/.codex/orbit/venv`). Keep it outside the plugin cache so updates can reuse it. No activation, shell-specific PATH change or extra launcher inside the environment is needed. Use the same Codex home as the desktop app.
 
-On Windows, a virtual environment may provide only `python.exe`. In PowerShell with Python 3.11+, create an Orbit environment and give the plugin a local `python3.exe` launcher.
-
-```powershell
-$venv = Join-Path $env:LOCALAPPDATA 'Orbit\venv'
-if (!(Test-Path "$venv\Scripts\python.exe")) { python -m venv $venv }
-if (!(Test-Path "$venv\Scripts\python3.exe")) {
-    Copy-Item "$venv\Scripts\python.exe" "$venv\Scripts\python3.exe"
-}
-& "$venv\Scripts\python.exe" -m pip install openai-codex==0.180.0
-$env:Path = "$venv\Scripts;$env:Path"
-python3 -m pip show openai-codex
-```
-
-Check that the package location is under the Orbit environment. Start `codex` in that shell. In a new shell, repeat the `$venv` and `$env:Path` assignments before launching. This leaves the global PATH unchanged.
-
-For a separate development host using uv, run this MCP server command from the repository root. It launches a separate process with its own sessions.
+**macOS** (also works in a POSIX shell on Linux)
 
 ```sh
-uv run --no-project --with openai-codex==0.180.0 python -B dashboard/plugin/orbit.py --stdio
+venv="${CODEX_HOME:-$HOME/.codex}/orbit/venv"
+python3 -m venv "$venv" &&
+  "$venv/bin/python" -m pip install openai-codex==0.180.0 &&
+  "$venv/bin/python" -m pip show openai-codex
 ```
+
+**Windows PowerShell**
+
+Check that `python3 -V` works outside any activated environment. If only `python.exe` works, enable the Python 3.11+ installation's `python3.exe` alias in Windows [Manage app execution aliases](https://docs.python.org/3.11/using/windows.html#the-microsoft-store-package) if available. If the alias is missing or opens the Store, one option is to install a Python 3.11+ package from the Microsoft Store that provides this alias. Confirm that `python3 -V` prints the expected version before proceeding. A PowerShell-only alias cannot start the plugin from Codex Desktop.
+
+```powershell
+$codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+$venv = Join-Path $codexHome 'orbit\venv'
+python3 -m venv $venv
+if ($LASTEXITCODE) { throw 'Could not create the Orbit environment' }
+& "$venv\Scripts\python.exe" -m pip install openai-codex==0.180.0
+if ($LASTEXITCODE) { throw 'Could not install the Orbit SDK' }
+& "$venv\Scripts\python.exe" -m pip show openai-codex
+```
+
+On Windows, Orbit also checks the previous `%LOCALAPPDATA%\Orbit\venv` location when the preferred environment is missing or incompatible. An existing compatible installation there needs no migration.
+
+If no compatible environment is found, Orbit keeps the original interpreter. Native and the dashboard remain available. The original interpreter can still provide the pinned SDK, including in a separate development host launched with `uv run --no-project --with openai-codex==0.180.0 python -B dashboard/plugin/orbit.py --stdio` from the repository root.
+
+Check that the reported version is `0.180.0` and the package location is inside the environment. Restart Codex normally after setup. To try a Session, send `$orbit:coordinator Use an independent session to check these export rows for duplicate pairs: A/west, B/west, A/east, A/west. Report the matching row numbers.`
+
+To use Native only, skip SDK installation, set `ORBIT_SESSIONS=0` in the environment that launches Codex and restart the host. Orbit skips environment selection and exposes 11 tools. With Sessions enabled, the process shares three active Session turns across teams by default. Set a positive `ORBIT_SESSION_LIMIT` before launch or specify `limits.session_turns` in the personal file. When both are set, the lower ceiling applies.
 
 For a team linked to the current conversation, `orbit_session_list(team)` returns `team`, `limit`, `active`, `runtime_issue` and `sessions`. Check `runtime_issue` for CLI availability and SDK version errors. If the SDK is missing, independent sessions are unavailable and Native work remains available. Session handles and answers expire when the process exits. The shared task record persists.
 

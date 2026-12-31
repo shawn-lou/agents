@@ -1,5 +1,6 @@
 // Lucide 1.8.0, see LUCIDE-LICENSE.txt.
 const icons = {
+  Settings: '<path d="M10 2h4l.6 2.6 1.6.9 2.6-.8 2 3.5-2 1.9v3.8l2 1.9-2 3.5-2.6-.8-1.6.9L14 22h-4l-.6-2.6-1.6-.9-2.6.8-2-3.5 2-1.9v-3.8l-2-1.9 2-3.5 2.6.8 1.6-.9Z"/><circle cx="12" cy="12" r="3.4"/>',
   Refresh: '<path d="M20 11a8 8 0 0 0-14-5L3 9m0-6v6h6m-5 4a8 8 0 0 0 14 5l3-3m0 6v-6h-6"/>',
   List: '<path d="M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5"/>',
   Tree: '<rect x="9" y="2" width="6" height="5" rx="1"/><rect x="2" y="17" width="6" height="5" rx="1"/><rect x="16" y="17" width="6" height="5" rx="1"/><path d="M12 7v5M5 17v-5h14v5"/>',

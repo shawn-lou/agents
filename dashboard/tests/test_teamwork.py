@@ -85,6 +85,16 @@ class TeamworkTests(unittest.TestCase):
         self.ok("reserve", team=other, owner="/root/new", path="ui")
         self.assertEqual(len(self.ok("team_read", team=team)["decisions"]), 1)
 
+    def test_preview_preserves_registration_order_after_an_update(self):
+        team = self.start()
+        task = dict(team=team, title="Check output", status="running", owner="/root")
+        for key in ("z", "a", "m"):
+            self.ok("task_set", id=key, **task)
+        self.ok("task_set", id="z", revision=1, **dict(task, status="done"))
+        preview = teamwork.preview(self.home, self.thread)
+        self.assertEqual([entry["id"] for entry in preview], ["z", "a", "m"])
+        self.assertEqual(preview[0]["status"], "done")
+
     def test_validation_and_dependency_graph(self):
         team = self.start()
         task = dict(team=team, id="api", title="Specify contract", status="pending", owner="/root/a")

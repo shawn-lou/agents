@@ -8,9 +8,9 @@ import tempfile
 import threading
 import tomllib
 
+from orbit_runtime import SDK_VERSION, sdk_installed
 from policy import DEFAULT_MODEL as MODEL
 
-SDK_VERSION = "0.180.0"
 TOOL = "orbit_assignment"
 STOP_GRACE_SECONDS = 5
 OFF = "apps plugins hooks shell_tool computer_use image_generation memories multi_agent multi_agent_v2 code_mode".split()
@@ -22,15 +22,10 @@ class WorkerError(RuntimeError):
 
 def runtime_issue():
     """Check installation only, without importing the SDK or launching Codex."""
-    from importlib.metadata import PackageNotFoundError, version
-
     if not shutil.which("codex"):
         return "Install the Codex CLI and make codex available on Orbit's PATH."
-    try:
-        if version("openai-codex") == SDK_VERSION:
-            return None
-    except (PackageNotFoundError, OSError, UnicodeError):
-        pass
+    if sdk_installed():
+        return None
     return f"Install openai-codex=={SDK_VERSION} in Orbit's Python environment."
 
 

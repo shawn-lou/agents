@@ -331,7 +331,7 @@ function bindSessionMenu(pop) {
 }
 
 function closeMenu(returnFocus = false) {
-  const anchor = $('[aria-expanded="true"]');
+  const anchor = $('[data-menu][aria-expanded="true"]');
   if (anchor) anchor.setAttribute('aria-expanded','false');
   if (returnFocus) anchor?.focus();
   $('#popover').hidden = true;
@@ -537,7 +537,7 @@ window.addEventListener('resize', () => {
   layoutTeam();
 });
 window.addEventListener('scroll', () => {
-  if (window.scrollY !== menuScrollY && $('#main [aria-expanded="true"]')) closeMenu();
+  if (window.scrollY !== menuScrollY && $('#main [data-menu][aria-expanded="true"]')) closeMenu();
 });
 window.addEventListener('popstate', navigate);
 

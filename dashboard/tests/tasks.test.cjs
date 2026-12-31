@@ -260,3 +260,44 @@ test('undirected activity remains visible without implying a sender or a message
   assert.match(all, /class="message"/);
   assert.match(all, /may overlap with directed messages/);
 });
+
+test('Overview previews only the two newest registrations between Agents and Latest messages', () => {
+  const {board, sessions, teamBoard} = fixture('mcp');
+  const [session] = sessions;
+  session.tasks = [
+    {id:'old', owner:'/root/old', title:'Earlier running task', status:'running', revision:9},
+    {id:'second', owner:'/root/review', title:'Review output', status:'done'},
+    {id:'new', owner:'/root/<worker>', title:'Check <export>', status:'pending', scope:'full-only'},
+  ];
+  const before = structuredClone(session.tasks);
+  const view = teamBoard();
+  assert.match(view, /class="org-viewport"[\s\S]*class="recent-tasks"[\s\S]*Latest messages/);
+  const preview = view.match(/<section class="recent-tasks"[^>]*>([\s\S]*?)<\/section>/)[1];
+  assert.match(preview, /<h2>Tasks<\/h2>[\s\S]*<button[^>]*data-board="tasks"[^>]*>View all/);
+  assert.match(preview, /Check &lt;export&gt;[\s\S]*Review output/);
+  assert.match(preview, /Pending/);
+  assert.match(preview, /Done/);
+  assert.match(preview, /\/root\/&lt;worker&gt;/);
+  assert.doesNotMatch(preview, /Earlier running task|full-only|<export>|<worker>|Agent activity|data-source="native"/);
+  assert.deepEqual(session.tasks, before);
+  board.tab = 'tasks';
+  const all = teamBoard();
+  assert.doesNotMatch(all, /class="recent-tasks"/);
+  assert.match(all, /Earlier running task/);
+  assert.match(all, /full-only/);
+  assert.match(all, /data-source="native"/);
+});
+
+test('Overview distinguishes empty and unavailable registrations and omits the preview in snapshots', () => {
+  const {sessions, teamBoard} = fixture('mcp');
+  const [session] = sessions;
+  session.tasks = [];
+  assert.match(teamBoard(), /class="recent-tasks"[\s\S]*No tasks recorded/);
+  session.tasks = [{id:'one', owner:'/root', title:'Sole registration', status:'done'}];
+  assert.match(teamBoard(), />Sole registration</);
+  assert.equal(teamBoard().match(/<article class="task-row"/g)?.length, 1);
+  session.tasksUnavailable = true;
+  assert.match(teamBoard(), /class="recent-tasks"[\s\S]*Tasks unavailable/);
+  assert.doesNotMatch(teamBoard(), /Sole registration|No tasks recorded/);
+  assert.doesNotMatch(fixture('snapshot').teamBoard(), /class="recent-tasks"|data-board="tasks"/);
+});

@@ -13,8 +13,10 @@ Keep coordination opt-in. Do not edit AGENTS.md, install separate roles
 or skills, change unrelated settings, start a team or launch a model.
 
 1. Check Git, Codex CLI plugin support, repository access and Python 3.11+.
-   Orbit needs python3 on Codex's PATH. On Windows, step 4 can provide it
-   from python.exe. Report any missing prerequisite and the fix for this OS.
+   Verify that Codex can run python3 -V without an activated environment.
+   On Windows, check the python3.exe alias if only python.exe works. If
+   python3 is unavailable to Codex, report the launcher blocker and stop.
+   Do not change global PATH, system Python or unrelated environments.
 2. Run codex plugin marketplace list --json and look for personal-agents.
    If absent, run:
    codex plugin marketplace add https://github.com/shawn-lou/agents.git --ref main --json
@@ -25,17 +27,12 @@ or skills, change unrelated settings, start a team or launch a model.
    If the source or ref differs, is unclear, or uses a local checkout,
    stop and report the mismatch. Stop on any marketplace errors.
 3. Run codex plugin add orbit@personal-agents --json
-4. If python3 is missing or needs the SDK, create or reuse a dedicated Orbit
-   virtual environment. On Windows, if Scripts\python3.exe is absent, copy
-   Scripts\python.exe to Scripts\python3.exe inside that environment.
-   Prepend Scripts (bin on Unix) to PATH only for the shell launching Codex.
-   Unless ORBIT_SESSIONS=0, check for openai-codex==0.180.0 and install it
-   if needed using the activated environment's python:
-   python -m pip install openai-codex==0.180.0
-   Do not change system Python or global PATH. Verify the plugin's python3
-   resolves to the intended environment and give the launch steps for reuse.
-   Report a missing python3 as a plugin blocker. A missing SDK only blocks
-   independent sessions.
+4. Unless ORBIT_SESSIONS=0, create or reuse a dedicated environment at
+   CODEX_HOME/orbit/venv (default ~/.codex/orbit/venv) using python3 -m venv.
+   Use its bin/python on macOS or Scripts/python.exe on Windows to run
+   -m pip install openai-codex==0.180.0 if needed. Verify the version with
+   that same interpreter. Never activate the environment or copy launchers.
+   If setup fails, continue checking Native and report the Session blocker.
 5. Run codex plugin list --marketplace personal-agents --json
    Verify that orbit@personal-agents is installed and enabled. Check that
    the installed Orbit MCP server starts and answers tools/list via stdio.

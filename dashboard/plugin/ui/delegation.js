@@ -1,6 +1,7 @@
 // Panel selection and drafts stay local to one conversation and one activation.
 const policyViews = new Map();
 const policySelection = new Map();
+const policyOpen = new Set();
 const policyRoles = {defaults: 'Shared', worker: 'Worker', leader: 'Leader'};
 const policyName = name => typeof name === 'string' && name !== 'auto' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(name);
 const policyLabels = {auto:'Auto', native:'Native', session:'Session', full:'Full answer', off:'Off',
@@ -187,12 +188,18 @@ function policyBody(session, item, view) {
     <div class="policy-actions">${policyButton('review','Review changes',true)}${discard}</div>`;
 }
 
+function delegationToggle(session) {
+  return `<button type="button" data-policy="toggle" aria-controls="delegation"
+    aria-expanded="${policyOpen.has(session.id)}" title="Delegation settings">
+    ${icon('Settings', 15)}Delegation${icon('ChevronDown', 13)}</button>`;
+}
+
 function delegationPanel(session) {
   const data = session.delegation;
   if (!embedded || !data?.items?.length || data.thread !== session.id) return '';
   const {item, view} = policyState(session);
   const label = entry => shortId(entry.activation)+' · '+(entry.label || 'Coordinator');
-  return `<section id="delegation" aria-label="Delegation">
+  return `<section id="delegation" aria-label="Delegation"${policyOpen.has(session.id) ? '' : ' hidden'}>
     <div class="policy-heading"><h2>Delegation</h2>
       <select aria-label="Coordinator" data-policy="coordinator">
         ${item ? '' : '<option value="" selected disabled>Select Coordinator</option>'}
@@ -231,6 +238,7 @@ function editPolicy(input) {
 
 function renderPolicy(session, focus) {
   $('#delegation').outerHTML = delegationPanel(session);
+  if (!policyOpen.has(session.id)) return;
   const target = $('#delegation [role="alert"]') || $('#delegation '+focus) || $('#delegation select');
   target?.focus({preventScroll:true});
   target?.scrollIntoView({block:'nearest'});
@@ -240,6 +248,14 @@ function changePolicy(control) {
   const session = teamScope().selected;
   const data = session?.delegation;
   if (!embedded || !data || data.thread !== session.id || !control.isConnected) return;
+  if (control.dataset.policy === 'toggle') {
+    const panel = $('#delegation');
+    panel.hidden = !panel.hidden;
+    if (panel.hidden) policyOpen.delete(session.id);
+    else policyOpen.add(session.id);
+    control.setAttribute('aria-expanded', String(!panel.hidden));
+    return;
+  }
   const {item, view} = policyState(session);
   const action = control.dataset.policy;
   if (action === 'coordinator') {

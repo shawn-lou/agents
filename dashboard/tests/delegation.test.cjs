@@ -173,3 +173,77 @@ test('snapshots, mismatched roots, stale data and read-only hosts cannot write s
   }
   assert.equal(calls.length, 0);
 });
+
+function overview() {
+  const h = fixture();
+  const {page, session} = h;
+  const panel = {hidden:true};
+  const button = {dataset:{policy:'toggle'}, isConnected:true,
+    setAttribute(key, value) { this[key] = String(value); }};
+  Object.assign(session, {agents:[], messages:[], tasks:[]});
+  Object.assign(page, {root:{dataset:{source:'mcp'}}, empty:() => '', icon:() => '',
+    $:selector => selector === '#delegation' ? panel : null});
+  const team = fs.readFileSync(path.join(__dirname, '../plugin/ui/team.js'), 'utf8');
+  page.board = vm.runInNewContext(team + '\nboard', page);
+  page.teamScope = () => ({selected:session, choices:[session]});
+  return {...h, button, panel, toggle:() => page.changePolicy(button)};
+}
+
+function assertDisclosure(markup, expanded) {
+  const buttons = markup.match(/<button\b[^>]*data-policy="toggle"[^>]*>/g) || [];
+  assert.equal(buttons.length, 1);
+  assert.match(buttons[0], /aria-controls="delegation"/);
+  assert.match(buttons[0], new RegExp('aria-expanded="' + expanded + '"'));
+  const section = markup.match(/<section\b[^>]*id="delegation"[^>]*>/);
+  assert.ok(section);
+  assert.equal(/\bhidden\b/.test(section[0]), !expanded);
+}
+
+test('Overview starts collapsed and retains a local draft through refresh, close and reopen', () => {
+  const {page, session, panel, button, toggle, click, editTotal, calls} = overview();
+  assertDisclosure(page.teamBoard(), false);
+  toggle();
+  assert.equal(panel.hidden, false);
+  assert.equal(button['aria-expanded'], 'true');
+  assertDisclosure(page.teamBoard(), true);
+  click('edit');
+  editTotal('6');
+  const refresh = () => {
+    const selected = structuredClone(session);
+    page.teamScope = () => ({selected, choices:[selected]});
+    return page.teamBoard();
+  };
+  assertDisclosure(refresh(), true);
+  toggle();
+  assert.equal(panel.hidden, true);
+  assert.equal(button['aria-expanded'], 'false');
+  assertDisclosure(refresh(), false);
+  toggle();
+  const reopened = page.teamBoard();
+  assertDisclosure(reopened, true);
+  assert.match(reopened, /data-setting="limits.workers"[^>]*value="6"/);
+  assert.equal(page.teamScope().selected.delegation.items[0].settings.limits.workers, 4);
+  assert.equal(calls.length, 0);
+});
+
+test('Delegation disclosure stays scoped to the selected live conversation and Team tab', () => {
+  const {page, session, toggle} = overview();
+  toggle();
+  const other = structuredClone(session);
+  other.id = other.delegation.thread = '12345678-1234-4321-8123-123456780002';
+  page.teamScope = () => ({selected:other, choices:[session, other]});
+  assertDisclosure(page.teamBoard(), false);
+  page.teamScope = () => ({selected:session, choices:[session, other]});
+  assertDisclosure(page.teamBoard(), true);
+  const absent = () => assert.doesNotMatch(page.teamBoard(), /data-policy="toggle"|id="delegation"/);
+  page.board.tab = 'tasks';
+  absent();
+  page.board.tab = 'team';
+  page.embedded = false;
+  absent();
+  page.embedded = true;
+  session.delegation.thread = other.id;
+  absent();
+  delete session.delegation;
+  absent();
+});

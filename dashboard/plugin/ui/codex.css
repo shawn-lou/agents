@@ -121,7 +121,7 @@ section + section { margin-top: 23px; }
 }
 .metrics .square { margin: -3px -7px 0 0; color: var(--muted); }
 .plot {
-  position: relative; height: clamp(118px, 32vw, 212px); margin: 24px 4px 0 28px;
+  position: relative; height: clamp(96px, 24vw, 160px); margin: 24px 4px 0 28px;
   cursor: crosshair; touch-action: pan-y; font-variant-numeric: tabular-nums;
 }
 .chart { padding-bottom: 26px; }
@@ -376,6 +376,12 @@ body:has(.sample[data-status="Stale"]) .agent-status.working { color: var(--mute
 }
 
 /* Delegation controls stay scoped to the selected Coordinator. */
+[data-policy="toggle"] {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 30px; margin-block: 4px;
+  padding-inline: 8px; border-radius: 8px; color: var(--secondary); background: var(--surface); font-size: 12px;
+}
+[data-policy="toggle"]:is(:hover, [aria-expanded="true"]) { background: var(--selected); color: var(--text); }
+[data-policy="toggle"][aria-expanded="true"] .icon:last-child { transform: rotate(180deg); }
 #delegation {
   margin: 10px 0 14px; padding: 12px; border-radius: 10px; border: 1px solid var(--border);
   background: #1e1e1e; overflow-wrap: anywhere; font-size: 13px;
@@ -645,3 +651,8 @@ body:has(#board) { max-width: 1320px; }
 .agent-entries article { padding-block: 14px; border-bottom: 1px solid var(--rule); }
 .agent-entries article div { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 body:has(#agent-view[open]) { overflow: hidden; }
+
+.recent-tasks { margin-bottom: 12px; }
+.recent-tasks .task-row { grid-template-columns: minmax(0, 1fr); padding-block: 8px; gap: 2px; }
+.recent-tasks b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.recent-tasks code { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

@@ -11,6 +11,18 @@ import sys
 import time
 
 sys.dont_write_bytecode = True
+
+
+def codex_home():
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+
+if __name__ == "__main__" and "--stdio" in sys.argv[1:]:
+    from orbit_runtime import select_runtime
+
+    select_runtime(codex_home())
+
+
 import delegation_api
 import sessions
 import teamwork
@@ -65,10 +77,6 @@ AGENT_CONTEXT = {
     "annotations": TOOL["annotations"],
     "_meta": {"ui": {"visibility": ["app"]}},
 }
-
-
-def codex_home():
-    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
 
 
 def agent_context(args):

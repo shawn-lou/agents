@@ -140,7 +140,7 @@ The Coordinator accounts for both routes before each admission. The MCP process 
 
 ## Preview and recovery
 
-Add a compact **Delegation** section to the live dashboard. Name the selected Coordinator, show a short activation reference and display **Current** beside **Saved for next turn**. Make **Edit this Coordinator** and **Reset to personal defaults** explicit. Both show a validated diff before saving. A draft is local to the panel. Reset creates a new revision for this Coordinator alone. Show the origin of each non-default value, shared capacity and any unverified constraint.
+Place a **Delegation** button in the live Team toolbar. Keep settings collapsed by default. Preserve the open state per conversation across dashboard refreshes and retain drafts when collapsed. Name the selected Coordinator, show a short activation reference and display **Current** beside **Saved for next turn**. Make **Edit this Coordinator** and **Reset to personal defaults** explicit. Both show a validated diff before saving. A draft is local to the panel. Reset creates a new revision for this Coordinator alone. Show the origin of each non-default value, shared capacity and any unverified constraint.
 
 ```text
 Export review · Coordinator A7

@@ -384,6 +384,27 @@ function agentActivityRow(agent) {
   </article>`;
 }
 
+function taskBadge(status) {
+  const [label, style] = Object.hasOwn(taskStates, status) ? taskStates[status] : ['Unknown', 'unknown'];
+  return `<span class="agent-status ${style}">${label}</span>`;
+}
+
+function recentTasks(session) {
+  if (root.dataset.source === 'snapshot') return '';
+  // Registry rows retain creation order. The Tasks tab groups active work first.
+  const tasks = session.tasksUnavailable ? [] : (session.tasks || []).slice(-2).reverse();
+  const rows = tasks.map(task => `<article class="task-row">
+    <div class="task-heading">${taskBadge(task.status)}<b>${html(task.title)}</b></div>
+    <code>${html(task.id)} · ${html(task.owner)}</code>
+  </article>`).join('');
+  return `<section class="recent-tasks" aria-label="Tasks">
+    <div class="section-head">
+      <h2>Tasks</h2><button class="view-link" data-board="tasks" aria-label="View all tasks">View all${icon('ChevronRight', 13)}</button>
+    </div>
+    ${rows || `<p class="interaction-note">${session.tasksUnavailable ? 'Tasks unavailable.' : 'No tasks recorded.'}</p>`}
+  </section>`;
+}
+
 function tasksPanel(session, rows = taskEntries(session)) {
   const warning = session.tasksUnavailable ?
     '<p class="interaction-note" role="status">Tasks unavailable. Orbit could not read the task registry. Try refreshing.</p>' : '';
@@ -393,13 +414,12 @@ function tasksPanel(session, rows = taskEntries(session)) {
   const states = new Map(rows.filter(row => row.task).map(({task}) => [task.id, task.status]));
   return warning + note + rows.map(({agent, task, owner}) => {
     if (agent) return agentActivityRow(agent);
-    const [label, style] = Object.hasOwn(taskStates, task.status) ? taskStates[task.status] : ['Unknown', 'unknown'];
     const target = embedded ?
       ` data-task-id="${html(task.id)}" data-session="${html(session.id || '')}" tabindex="-1"` : '';
     const dependencies = task.dependencies?.map(id =>
       embedded ? `${id} (${taskLabel(states.get(id))})` : id);
     return `<article class="task-row" data-source="registered"${target}>
-      <div class="task-heading"><small>${embedded ? 'Registered task · ' : ''}${html(task.id)}</small><span class="agent-status ${style}">${label}</span></div>
+      <div class="task-heading"><small>${embedded ? 'Registered task · ' : ''}${html(task.id)}</small>${taskBadge(task.status)}</div>
       <b>${html(task.title)}</b>
       <small>Owner ${owner ? html(owner.name)+' · ' : ''}<code>${html(task.owner)}</code></small>
       ${task.scope ? `<small>Scope <code>${html(task.scope)}</code></small>` : ''}
@@ -472,6 +492,7 @@ function teamBoard() {
   if (!selected) return empty('Choose a session', 'Select a session in the header to view its team.');
   const list = board.all ? choices : [selected];
   const tasks = taskEntries(selected);
+  const settings = embedded && board.tab === 'team' && selected.delegation ? delegationPanel(selected) : '';
   const tab = (key, label, count) => `<button data-board="${key}" aria-pressed="${board.tab === key}">
     ${label}${count === undefined ? '' : `<small>${count}</small>`}</button>`;
   const tabs = `<div class="board-bar"><div class="board-tabs" role="group" aria-label="Agent views">
@@ -480,7 +501,8 @@ function teamBoard() {
       board.all ? undefined : tasks.length)}
     ${tab('messages','Messages',list.reduce((n,s) => n+s.messages.length, 0) || undefined)}
     ${tab('usage','Usage')}
-  </div>${board.tab === 'team' && selected.agents.length ? teamTools() : ''}</div>`;
+  </div>${settings ? delegationToggle(selected) : ''}
+  ${board.tab === 'team' && selected.agents.length ? teamTools() : ''}</div>`;
   let contents;
   if (board.tab === 'messages') contents = messagesPanel(list);
   else if (board.tab === 'tasks') contents = (embedded && selected.delegation ?
@@ -490,12 +512,12 @@ function teamBoard() {
   else {
     const view = teamVisibility(selected.agents);
     contents = `${teamFilter(view)}<div class="org-viewport">${teamTree(selected, view)}</div>
+      ${recentTasks(selected)}
       <div class="section-head">
         <h2>Latest messages</h2><button class="view-link" data-board="messages">View all${icon('ChevronRight', 13)}</button>
       </div>${messageList(list, true)}`;
   }
   const attention = board.tab === 'team' || board.tab === 'tasks' ? attentionPanel(selected, tasks) : '';
-  const settings = embedded && board.tab === 'team' && selected.delegation ? delegationPanel(selected) : '';
   return `<section id="board" aria-label="Session team">${tabs}${attention}${settings}${contents}</section>`;
 }
 
