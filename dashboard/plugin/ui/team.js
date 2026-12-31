@@ -279,16 +279,53 @@ const taskStates = {
   cancelled: ['Cancelled', 'closed'],
 };
 
-function tasksPanel(session) {
-  if (session.tasksUnavailable) return empty('Tasks unavailable', 'Orbit could not read this session’s tasks. Try refreshing.');
-  if (!session.tasks?.length) return empty('No tasks recorded', 'Use $orbit:coordinator in the chat to start a coordinated task.');
-  return session.tasks.map(task => {
+function taskEntries(session) {
+  const agents = session.agents || [];
+  const owners = new Map();
+  for (const agent of agents) {
+    const path = agent.agentPath;
+    if (path) owners.set(path, owners.has(path) ? null : agent);
+  }
+  const matched = new Set();
+  const rows = (session.tasksUnavailable ? [] : session.tasks || []).map(task => {
+    const owner = owners.get(task.owner);
+    if (owner) matched.add(owner);
+    return {task, owner, active: task.status === 'running'};
+  });
+  if (embedded) {
+    for (const agent of agents) {
+      if (agent.parentId === null || matched.has(agent)) continue;
+      rows.push({agent, active: agentState(agent) === 'working'});
+    }
+    rows.sort((a,b) => Number(b.active) - Number(a.active));
+  }
+  return rows;
+}
+
+function agentActivityRow(agent) {
+  const leaf = agent.agentPath?.split('/').pop().replace(/[-_]+/g, ' ').trim();
+  const name = html(agent.name);
+  return `<article class="task-row" data-source="native">
+    <div class="task-heading"><small>Agent activity</small>${statusTag(agent)}</div>
+    <b>${leaf ? titleCase(leaf) : name}</b>
+    <small>${leaf ? name+' · ' : ''}${html(shortId(agent.id))}</small>
+    ${agent.agentPath ? `<code>${html(agent.agentPath)}</code>` : ''}
+  </article>`;
+}
+
+function tasksPanel(session, rows = taskEntries(session)) {
+  const warning = session.tasksUnavailable ?
+    '<p class="interaction-note" role="status">Tasks unavailable. Orbit could not read the task registry. Try refreshing.</p>' : '';
+  if (!rows.length) return warning || empty('No tasks recorded', 'Use $orbit:coordinator in the chat to start a coordinated task.');
+  const note = rows.some(row => row.agent) ?
+    '<p class="interaction-note">Agent activity uses names or paths and shows the latest turn status. A completed turn does not confirm task completion.</p>' : '';
+  return warning + note + rows.map(({agent, task, owner}) => {
+    if (agent) return agentActivityRow(agent);
     const [label, style] = Object.hasOwn(taskStates, task.status) ? taskStates[task.status] : ['Unknown', 'unknown'];
-    const owners = (session.agents || []).filter(a => a.agentPath && a.agentPath === task.owner);
-    return `<article class="task-row">
-      <div class="task-heading"><small>${html(task.id)}</small><span class="agent-status ${style}">${label}</span></div>
+    return `<article class="task-row" data-source="registered">
+      <div class="task-heading"><small>${embedded ? 'Registered task · ' : ''}${html(task.id)}</small><span class="agent-status ${style}">${label}</span></div>
       <b>${html(task.title)}</b>
-      <small>Owner ${owners.length === 1 ? html(owners[0].name)+' · ' : ''}<code>${html(task.owner)}</code></small>
+      <small>Owner ${owner ? html(owner.name)+' · ' : ''}<code>${html(task.owner)}</code></small>
       ${task.scope ? `<small>Scope <code>${html(task.scope)}</code></small>` : ''}
       ${task.dependencies?.length ? `<small>Depends on ${html(task.dependencies.join(', '))}</small>` : ''}
     </article>`;
@@ -358,18 +395,19 @@ function teamBoard() {
   if (!selected && !choices.length) return empty('No observed sessions', 'Waiting for local Codex activity.');
   if (!selected) return empty('Choose a session', 'Select a session in the header to view its team.');
   const list = board.all ? choices : [selected];
+  const tasks = taskEntries(selected);
   const tab = (key, label, count) => `<button data-board="${key}" aria-pressed="${board.tab === key}">
     ${label}${count === undefined ? '' : `<small>${count}</small>`}</button>`;
   const tabs = `<div class="board-bar"><div class="board-tabs" role="group" aria-label="Agent views">
     ${tab('team','Team',board.all ? undefined : selected.agents.length)}
     ${root.dataset.source === 'snapshot' ? '' : tab('tasks','Tasks',
-      board.all || selected.tasksUnavailable ? undefined : selected.tasks?.length ?? 0)}
+      board.all ? undefined : tasks.length)}
     ${tab('messages','Messages',list.reduce((n,s) => n+s.messages.length, 0) || undefined)}
     ${tab('usage','Usage')}
   </div>${board.tab === 'team' && selected.agents.length ? teamTools() : ''}</div>`;
   let contents;
   if (board.tab === 'messages') contents = messagesPanel(list);
-  else if (board.tab === 'tasks') contents = tasksPanel(selected);
+  else if (board.tab === 'tasks') contents = tasksPanel(selected, tasks);
   else if (board.tab === 'usage') contents = usagePanel(list);
   else {
     const view = teamVisibility(selected.agents);

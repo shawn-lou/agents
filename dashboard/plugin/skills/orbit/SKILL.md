@@ -7,7 +7,7 @@ description: Open Orbit for the current Codex project or conversation. Inspect t
 
 Use the user's language. Work within the requested local project. Use the actual workspace root and the current CODEX_THREAD_ID if available. Never infer the current session from recency. When no thread matches, show the session picker.
 
-For manual access, use the Orbit entry in the conversation's Open menu when the desktop client exposes it. The panel checks for updates every ten seconds while visible. The read-only Tasks view shows assignments from the latest team linked to the selected session. A local HTML snapshot stays static and excludes shared tasks.
+For manual access, use the Orbit entry in the conversation's Open menu when the desktop client exposes it. The panel checks for updates every ten seconds while visible. The read-only Tasks view shows assignments from the latest team linked to the selected session. For missing assignments, it can show native activity labeled by agent path. Activity alone cannot verify task completion. A local HTML snapshot stays static and excludes shared tasks.
 
 1. For an interactive dashboard on an MCP Apps host, call `orbit_get_dashboard` with the absolute `project` directory and optional `thread` UUID. The component can refresh this same scope. For a question about usage or hierarchy, answer from the structured result.
 2. On Codex clients without a rendered component, generate a local interactive snapshot once. Resolve `../../orbit.py` from this skill directory, run it from the requested workspace with Python 3.11+ and the command below. Use a fresh filename in the current thread's writable output directory. The script reads CODEX_THREAD_ID automatically. For an explicitly requested session pass `--thread UUID`.

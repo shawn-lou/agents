@@ -10,7 +10,7 @@ function fixture(mode) {
   const context = {document: {getElementById: () => null, documentElement: {dataset: {source: mode}}},
     navigator: {platform: ''}, location: {hash: '', pathname: ''}};
   return vm.runInNewContext(script.slice(0, script.indexOf("document.addEventListener('error'")) +
-    '\nsource.focus = sessions[0].id; ({board, sessions, teamBoard, tasksPanel, selectSession, allowsAllSessions})', context);
+    '\nsource.focus = sessions[0].id; ({board, sessions, teamBoard, tasksPanel, selectSession, allowsAllSessions, applyActivity})', context);
 }
 
 test('the demo shows only the selected session’s assignments, including ownership and dependencies', () => {
@@ -59,6 +59,81 @@ test('observed agent paths match task owners only within the selected session', 
   assert.match(teamBoard(), /Owner Worker 2 · <code>\/root\/panel\/chart/);
   session.agents[1].agentPath = worker.agentPath;
   assert.doesNotMatch(teamBoard(), /Owner Worker 2/);
+});
+
+function liveTasks() {
+  const {board, sessions, teamBoard, applyActivity, selectSession} = fixture('mcp');
+  board.tab = 'tasks';
+  const agents = [
+    {id: 'root', parentId: null, name: 'Main thread', status: 'working'},
+    {id: 'one', parentId: 'root', name: 'Iris', status: 'completed', agentPath: '/root/check_api'},
+    {id: 'two', parentId: 'one', name: 'Lin', status: 'working', agentPath: '/root/check_api/read-log'},
+  ];
+  const current = {id: sessions[0].id, project: 'p', agents, tasks: [], messages: [], log: [[100, 'root', 'turn']]};
+  const other = {...current, id: 'other', agents: [agents[0], {...agents[1], name: 'Elsewhere'}]};
+  const refresh = () => {
+    applyActivity({projects: [{key: 'p'}], sessions: [current, other]}, 200);
+    return teamBoard();
+  };
+  return {current, agents, refresh, selectSession};
+}
+
+test('live Tasks shows native activity at every non-root level without implying acceptance', () => {
+  const {refresh} = liveTasks();
+  const view = refresh();
+  assert.match(view, /Tasks<small>2<\/small>/);
+  assert.equal(view.match(/data-source="native"/g)?.length, 2);
+  assert.match(view, /Agent activity/);
+  assert.match(view, /Working[\s\S]*Read log/);
+  assert.match(view, /Completed[\s\S]*Check api/);
+  assert.doesNotMatch(view, /Main thread|Elsewhere|\bDone\b|No tasks recorded/);
+});
+
+test('a refresh replaces only the matched activity with all assignments for its owner', () => {
+  const {current, agents, refresh, selectSession} = liveTasks();
+  assert.match(refresh(), /Check api/);
+  const task = {id: 'A', owner: agents[1].agentPath, title: 'Inspect exports', status: 'running'};
+  current.tasks = [task, {...task, id: 'B', title: 'Share results', status: 'pending'}];
+  const view = refresh();
+  assert.match(view, /Tasks<small>3<\/small>/);
+  assert.equal(view.match(/data-source="native"/g)?.length, 1);
+  assert.equal(view.match(/data-source="registered"/g)?.length, 2);
+  assert.match(view, /Inspect exports/);
+  assert.match(view, /Share results/);
+  assert.match(view, /Read log/);
+  assert.doesNotMatch(view, /Check api|Elsewhere/);
+  selectSession('other');
+  const other = refresh();
+  assert.match(other, /Tasks<small>1<\/small>/);
+  assert.match(other, /Elsewhere/);
+  assert.doesNotMatch(other, /Inspect exports|Share results|Read log|Iris/);
+});
+
+test('missing and ambiguous paths keep native instances separate and escape their labels', () => {
+  const {current, agents, refresh} = liveTasks();
+  agents[1].agentPath = '/root/<script>';
+  agents[2].agentPath = agents[1].agentPath;
+  agents.push({id: 'third', parentId: 'root', name: '<img src="x">', status: 'failed'});
+  current.tasks = [{id: 'A', owner: agents[1].agentPath, title: 'Check output', status: 'blocked'}];
+  const view = refresh();
+  assert.match(view, /Tasks<small>4<\/small>/);
+  assert.equal(view.match(/data-source="native"/g)?.length, 3);
+  assert.match(view, /&lt;img src=&quot;x&quot;&gt;/);
+  assert.match(view, /Failed/);
+  assert.match(view, /third/);
+  assert.doesNotMatch(view, /<img|<script>|Owner Iris|Owner Lin|undefined/);
+});
+
+test('the task store warning leaves observed native activity visible', () => {
+  const {current, refresh} = liveTasks();
+  current.tasks = [{id: 'old', owner: '/root/check_api', title: 'Previous result', status: 'done'}];
+  current.tasksUnavailable = true;
+  const view = refresh();
+  assert.match(view, /Tasks unavailable/);
+  assert.match(view, /Tasks<small>2<\/small>/);
+  assert.match(view, /Read log/);
+  assert.match(view, /Check api/);
+  assert.doesNotMatch(view, /No tasks recorded|Previous result|\bDone\b/);
 });
 
 test('undirected activity remains visible without implying a sender or a message total', () => {

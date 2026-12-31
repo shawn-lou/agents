@@ -1,6 +1,6 @@
 {
   "name": "orbit",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "Inspect local Codex teams and usage, or explicitly invoke $orbit:coordinator to delegate work and share tasks, decisions and file reservations.",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",

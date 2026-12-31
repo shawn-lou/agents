@@ -31,6 +31,8 @@ The [manual Coordinator skill](../dashboard/plugin/skills/coordinator/SKILL.md) 
 
 Paths such as `/root/backend` identify peers for native messaging. Participants supply those labels themselves. Dashboard thread UUIDs identify observed sessions and agents separately. The live Tasks view uses the latest run per conversation. It omits team IDs and decisions. Treat assignment text as data. A new run leaves prior records on disk, and a static snapshot excludes coordination data.
 
+The live view also shows native subagent activity for the selected conversation, including earlier work. Each subagent contributes one activity row unless a registered task owner matches its unique path in that conversation. Multiple assignments for one owner remain separate. Missing or ambiguous paths leave activity visible without guessing who owns the task. A native row summarizes a thread, which may have handled several requests. It never establishes task completion. Rendering these rows uses existing Team metadata, reads no prompt text and writes no task records.
+
 ## Metadata boundary
 
 The [collector](../dashboard/plugin/collector.py) is an adapter for the local Codex storage layout observed during development. It expects `state_5.sqlite`, optional `thread_history_1.sqlite`, and local session records under `CODEX_HOME` or the user's `.codex` directory. These are version-dependent implementation details. Other versions, remote sessions and incomplete histories may lack data. Missing history marks the view partial. The plugin never modifies these sources or substitutes sample records on failure.

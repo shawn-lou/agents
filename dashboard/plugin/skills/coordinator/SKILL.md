@@ -22,6 +22,7 @@ Every delegator passes the objective, scope, dependencies, expected evidence and
 ## Team coordination
 
 - Report to the delegator. Use direct peer messages only when necessary to resolve a dependency, blocker or interface question. Skip routine peer updates.
-- When tracking, consult `orbit_team_read(team)` as needed. Record a decision with `orbit_decision_add` only if others need it. Keep prompts, private messages, secrets and raw logs out of records.
+- When tracking, the Coordinator checks registration with `orbit_team_read(team)` after delegating a batch. Before the final report, reconcile missing assignments against the actual delegation and evidence. Tell the user about any remaining tracking gaps.
+- Record a decision with `orbit_decision_add` only when tracking is active and others need it. Keep prompts, private messages, secrets and raw logs out of records.
 - Register prerequisites first via `orbit_task_set(team, id, owner, title, status, scope, dependencies)`. Use the actual path, such as `/root/api`. Start with `pending`, use `blocked` for impediments and enter `running` only when prerequisites are done. Report evidence before marking work `done`. Include the current `revision` on updates. On conflict, reread and reconcile with the delegator.
 - File reservations are optional. Release any held reservations on completion. After a confirmed interruption, the delegator reconciles unfinished tasks and releases remaining reservations. Use `cancelled` for stopped work and `blocked` for work awaiting recovery. Respect any instruction to stop writes and report pending cleanup.
