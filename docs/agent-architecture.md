@@ -23,7 +23,7 @@ The diagram shows one possible team. The same Worker can handle several steps, o
 
 | Role | Decision authority | Work it performs |
 | --- | --- | --- |
-| Coordinator | Owns the overall result, resolves cross-team tradeoffs, and brings consequential choices to the user. | Reads, researches, analyzes, answers, plans, reviews, verifies, and writes ordinary documentation when appropriate. |
+| Coordinator | Owns the overall result, resolves cross-team tradeoffs, and brings consequential choices to the user. | Answers simple questions, delegates substantial analysis and implementation, spot-checks evidence and summarizes findings briefly. |
 | Leader | Owns the delegated outcome and leads technical decisions within that scope. | Analyzes the request, organizes work and review, can edit code directly, and checks the combined result. |
 | Worker | Chooses how to complete a bounded assignment within its agreed constraints. | Investigates, plans, implements, reviews, tests, or deploys within authorization and returns evidence. |
 

@@ -2,7 +2,7 @@
 
 | Role | Profile | When to use it |
 | --- | --- | --- |
-| Coordinator | [coordinator.toml](coordinator.toml) | Own the user request in the main conversation and delegate implementation. |
+| Coordinator | [coordinator.toml](coordinator.toml) | Delegate substantial analysis and implementation, check key evidence and summarize the result. |
 | Leader | [leader.toml](leader.toml) | Use only when the user explicitly requests a Leader to own and verify an outcome. |
 | Worker | Built-in `default` | Give a general-purpose sub-agent a specific assignment. No Worker file is needed. |
 
@@ -29,7 +29,8 @@ Start a new conversation with GPT-6.3 Astra and modest reasoning effort. The TOM
 
 ## Check the workflow
 
-- **Advice only** — Ask “Why might a CSV export contain duplicate rows? Discuss only.” Expect analysis with no edits.
+- **Quick question** — Ask “What did the Worker just find?” Expect a short recap from the existing report without another investigation.
+- **Analysis only** — Ask “Trace the duplicate exports through the queue and database. Discuss only.” Expect an early read-only Worker assignment, a focused evidence check and a brief conclusion with any uncertainty. No edits.
 - **Bounded change** — In a scratch project, request a one-line code fix. Expect the Coordinator to assign it to a general-purpose Worker and verify the result.
 - **Broader task** — Request an export fix with regression tests. Expect direct Worker delegation unless the user explicitly requests a Leader.
 - **Explicit Leader** — Ask a Leader to investigate a failing export, fix it, and verify locally. Expect evidence that legitimate rows survive. Deployment stays outside the request.
