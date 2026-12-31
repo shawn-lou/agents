@@ -10,7 +10,7 @@ function fixture(mode) {
   const context = {document: {getElementById: () => null, documentElement: {dataset: {source: mode}}},
     navigator: {platform: ''}, location: {hash: '', pathname: ''}};
   return vm.runInNewContext(script.slice(0, script.indexOf("document.addEventListener('error'")) +
-    '\nsource.focus = sessions[0].id; ({board, sessions, teamBoard, tasksPanel, selectSession, allowsAllSessions, applyActivity})', context);
+    '\nsource.focus = sessions[0].id; ({source, board, sessions, teamBoard, teamVisibility, attentionPanel, tasksPanel, selectSession, allowsAllSessions, applyActivity})', context);
 }
 
 test('the demo shows only the selected session’s assignments, including ownership and dependencies', () => {
@@ -41,7 +41,8 @@ test('all user-supplied task values are text, including invalid states', () => {
   const unsafe = '<img src="x">';
   const rows = tasksPanel({tasks: [{id: unsafe, title: unsafe, status: unsafe, owner: unsafe,
     scope: unsafe, dependencies: [unsafe]}]});
-  assert.equal(rows.match(/&lt;img src=&quot;x&quot;&gt;/g).length, 5);
+  assert.match(rows, /data-task-id="&lt;img src=&quot;x&quot;&gt;"/);
+  assert.equal(rows.replace(/<[^>]*>/g, '').match(/&lt;img src=&quot;x&quot;&gt;/g).length, 5);
   assert.match(rows, /Unknown/);
   assert.doesNotMatch(rows, /<img|<button|<input/);
 });
@@ -77,6 +78,109 @@ function liveTasks() {
   };
   return {current, agents, refresh, selectSession};
 }
+
+function attentionCase(status = 'failed', count = 1, mode = 'mcp') {
+  const h = fixture(mode);
+  const [session] = h.sessions;
+  const id = '00000000-0000-0000-0000-000000000001';
+  const worker = {id: '00000000-0000-0000-0000-000000000002', parentId: id,
+    name: 'API', agentPath: '/root/api', status};
+  const tasks = Array.from({length: count}, (_, i) => ({
+    id: 'T' + (i + 1), owner: worker.agentPath, title: 'Check API ' + i,
+    status: i ? 'pending' : 'running',
+  }));
+  Object.assign(session, {id, agents: [{id, parentId: null, name: 'Main', status: 'working'}, worker],
+    tasks, messages: []});
+  h.selectSession(id);
+  return {...h, session, worker, tasks, summary: () => h.attentionPanel(session)};
+}
+
+for (const status of ['failed', 'interrupted', 'completed', 'unknown', 'working']) {
+  for (const count of [0, 1, 2]) {
+    test(`Attention and task outcomes for worker status ${status} with ${count} tasks`, () => {
+      const {board, session, worker, tasks, summary, teamBoard, teamVisibility, tasksPanel} = attentionCase(status, count);
+      const before = JSON.stringify(session);
+      const notice = summary();
+      assert.equal(teamVisibility(session.agents).visible.has(worker.id), ['working', 'unknown'].includes(status));
+      if (status === 'failed' || status === 'interrupted') {
+        assert.equal(notice.match(/data-attention-agent=/g)?.length, 1);
+        assert.ok(notice.includes(`data-attention-agent="${worker.id}"`));
+        assert.ok(notice.includes(`data-session="${session.id}"`));
+        assert.match(notice, new RegExp('Last turn ' + status, 'i'));
+        assert.match(notice, /Worker updates/);
+        for (const task of tasks) assert.ok(notice.includes(`data-attention-task="${task.id}"`));
+        assert.ok(teamBoard().includes(notice));
+        board.tab = 'tasks';
+        assert.ok(teamBoard().includes(notice));
+      } else assert.equal(notice, '');
+      const labels = Array.from(tasksPanel(session).matchAll(/class="agent-status [^"]+"[^>]*>([^<]+)/g),
+        match => match[1].toLowerCase());
+      assert.deepEqual(labels, count ? tasks.map(t => t.status) : [status]);
+      assert.equal(JSON.stringify(session), before);
+    });
+  }
+}
+
+test('only explicitly blocked tasks raise alerts and only unmet prerequisites appear in the summary', () => {
+  const {session, tasks, summary, tasksPanel} = attentionCase('working', 2);
+  tasks[1].dependencies = ['T1'];
+  assert.equal(summary(), '');
+  tasks.push({id:'T3', title:'Review', owner:'/root', status:'done'},
+    {id:'T4', title:'Ship changes', owner:'/root', status:'blocked', dependencies:['T1','T3','T5']});
+  const notice = summary();
+  assert.equal(notice.match(/data-attention-task="T4"/g)?.length, 1);
+  assert.match(notice, /Blocked/);
+  assert.match(notice, /T1[\s\S]*Running[\s\S]*T5[\s\S]*Unknown/);
+  assert.doesNotMatch(notice, /T2|T3/);
+  const row = tasksPanel(session).match(/<article [^>]*data-task-id="T4"[^>]*>[\s\S]*?<\/article>/)?.[0];
+  assert.match(row, /tabindex="-1"/);
+  assert.match(row, /T1[\s\S]*Running/);
+});
+
+test('Attention never infers task ownership from duplicate paths, missing paths or matching names', () => {
+  const {session, worker, summary, selectSession, sessions, teamBoard} = attentionCase();
+  session.agents.push({...worker, id:'00000000-0000-0000-0000-000000000003'});
+  assert.equal(summary().match(/data-attention-agent=/g)?.length, 2);
+  assert.doesNotMatch(summary(), /T1/);
+  session.agents.pop();
+  worker.name = worker.agentPath;
+  delete worker.agentPath;
+  assert.doesNotMatch(summary(), /T1/);
+  selectSession(sessions[1].id);
+  assert.ok(!teamBoard().includes(worker.id));
+});
+
+test('Attention escapes untrusted values and never links a non-thread identifier or a root', () => {
+  const {worker, session, tasks, summary} = attentionCase();
+  session.agents[0].status = 'failed';
+  worker.id = 'bad-id';
+  const unsafe = '<img src="x">';
+  worker.name = worker.agentPath = unsafe;
+  tasks.push({id:unsafe, title:unsafe, status:'blocked', dependencies:[unsafe]});
+  assert.match(summary(), /&lt;img src=&quot;x&quot;&gt;/);
+  assert.doesNotMatch(summary(), /<img|data-attention-agent=|data-attention-task=/);
+});
+
+test('a stale capture preserves warnings, a fresh turn clears them, and incomplete coverage stays distinct', () => {
+  const {worker, session, source, summary} = attentionCase();
+  source.status = 'Stale';
+  source.observed = 100000;
+  assert.match(summary(), /stale/i);
+  assert.ok(summary().includes(new Date(source.observed).toTimeString().slice(0, 8)));
+  assert.match(summary(), /Last turn failed/i);
+  source.status = 'Live';
+  session.tasksUnavailable = true;
+  assert.doesNotMatch(summary(), /T1/);
+  assert.match(summary(), /task.+unavailable/i);
+  worker.status = 'working';
+  session.tasksUnavailable = false;
+  assert.equal(summary(), '');
+  source.historyUnavailable = true;
+  assert.match(summary(), /history.+unavailable/i);
+  const snapshot = attentionCase('failed', 2, 'snapshot');
+  assert.equal(snapshot.summary(), '');
+  assert.doesNotMatch(snapshot.teamBoard(), /data-attention-|Worker updates/);
+});
 
 test('live Tasks shows native activity at every non-root level without implying acceptance', () => {
   const {refresh} = liveTasks();

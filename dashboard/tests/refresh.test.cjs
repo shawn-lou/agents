@@ -7,6 +7,7 @@ const vm = require('node:vm');
 
 const script = fs.readFileSync(path.join(__dirname, '../plugin/ui/app.js'), 'utf8');
 const bridge = script.slice(script.indexOf('function menuContent('), script.indexOf('function sessionMenu(')) +
+  script.slice(script.indexOf('function act('), script.indexOf("document.addEventListener('error'")) +
   script.slice(script.indexOf('function loadDashboard('));
 
 function fixture(mode = 'mcp', panel = false, initial) {
@@ -129,12 +130,14 @@ test('partial status identifies only the unavailable data sources', () => {
   for (const [historyUnavailable, tasksUnavailable] of [[true, false], [false, true], [true, true]]) {
     const orbit = {observed: 100000, partial: true, historyUnavailable, tasksUnavailable};
     const h = fixture('mcp', false, {_meta: {orbit, scope: {project: '/workspace'}}});
+    assert.equal(h.page.source.historyUnavailable, historyUnavailable);
     const help = h.page.menuContent('snapshot');
     assert.equal(/history/i.test(help), historyUnavailable);
     assert.equal(/task/i.test(help), tasksUnavailable);
     h.advance(10000);
     h.reply();
     assert.equal(h.page.source.status, 'Live');
+    assert.equal(h.page.source.historyUnavailable, false);
     assert.doesNotMatch(h.page.menuContent('snapshot'), /unavailable/i);
   }
 });
@@ -194,6 +197,88 @@ test('agent context stays in the panel, ignores late replies and resumes Team re
   pane.onclose();
   h.advance(10000);
   assert.equal(h.calls.at(-1).params.name, 'orbit_get_dashboard');
+});
+
+test('Attention opens worker updates on demand and restores the Tasks origin without accepting late replies', () => {
+  const h = fixture('mcp', true);
+  const {page, dom} = h;
+  const pane = {showModal() {}, replaceChildren() {}, querySelector: key => dom[key] ??= {children:[]}};
+  dom['#agent-view'] = pane;
+  const selected = {id:'current', agents:[{id:'child', parentId:'current', name:'Sam'}]};
+  page.teamScope = () => ({selected});
+  page.board = {tab:'tasks'};
+  page.icon = () => '';
+  let focused, scroll;
+  Object.assign(page.window, {scrollX:4, scrollY:99, scrollTo:(...args) => scroll = args});
+  const origin = {dataset:{session:'current', attentionAgent:'child'}, isConnected:true,
+    focus() { focused = this; }};
+  page.act({dataset:{...origin.dataset, session:'other'}});
+  assert.equal(h.calls.length, 0);
+  page.act(origin);
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0].params.name, 'orbit_agent_context');
+  assert.equal(h.calls[0].params.arguments.agent, 'child');
+  assert.match(pane.innerHTML, /Tasks/);
+  page.window.scrollY = 0;
+  pane.onclose();
+  assert.equal(focused, origin);
+  assert.deepEqual(scroll, [4,99]);
+
+  selected.id = 'other';
+  page.act(origin);
+  assert.equal(h.calls.length, 1);
+  page.act({dataset:{...origin.dataset, session:'other'}});
+  assert.equal(h.calls.length, 2);
+  h.deliver({id:h.calls[0].id, result:{_meta:{agentContext:{session:'current', agent:'child',
+    messages:[{at:100, phase:'final_answer', text:'previous session'}]}}}});
+  assert.equal(dom['.agent-entries']?.innerHTML, undefined);
+  assert.equal(dom['[data-action="agent-refresh"]'].disabled, true);
+});
+
+test('Attention focuses a registered task only in its session and restores the exact link after refresh', () => {
+  const h = fixture('mcp', true);
+  const {page, dom} = h;
+  const selected = {id:'current', tasks:[{id:'T1'}, {id:'T2'}]};
+  page.teamScope = () => ({selected});
+  page.board = {tab:'team'};
+  let focused, scrolled, nodes;
+  const control = dataset => ({dataset, closest:() => null,
+    focus() { focused = this; }, scrollIntoView() { scrolled = this; }});
+  const tasks = control({board:'tasks'});
+  dom['.board-tabs [data-board="tasks"]'] = dom['.board-tabs [aria-pressed="true"]'] = tasks;
+  page.updateBoard = button => page.board.tab = button.dataset.board;
+  const origin = {session:'current', attentionTask:'T2', assigned:'child'};
+  const row = control({session:'current', taskId:'T2'});
+  nodes = [control({session:'current', taskId:'T1'}), row];
+  page.document.querySelectorAll = key => ['[data-task-id]', '[data-session]'].includes(key) ? nodes : [];
+  page.act(control({...origin, session:'other'}));
+  page.act(control({...origin, attentionTask:'gone'}));
+  selected.tasksUnavailable = true;
+  page.act(control(origin));
+  assert.equal(page.board.tab, 'team');
+  assert.equal(focused, undefined);
+  selected.tasksUnavailable = false;
+  page.act(control(origin));
+  assert.equal(page.board.tab, 'tasks');
+  assert.equal(focused, row);
+  assert.equal(scrolled, row);
+  assert.equal(h.calls.length, 0);
+
+  vm.runInNewContext(script.slice(script.indexOf('function refreshPage('), script.indexOf('function loadDashboard(')), page);
+  page.innerHeight = 600;
+  page.document.activeElement = control(origin);
+  page.document.activeElement.getBoundingClientRect = () => ({top:10, bottom:40});
+  const match = control(origin);
+  nodes = [control({...origin, session:'other'}), control({session:'current', attentionTask:'T2'}), match];
+  page.refreshPage();
+  assert.equal(focused, match);
+  assert.equal(scrolled, match);
+  nodes.pop();
+  page.document.activeElement.getBoundingClientRect = () => ({top:700, bottom:730});
+  scrolled = null;
+  page.refreshPage();
+  assert.equal(focused, tasks);
+  assert.equal(scrolled, null);
 });
 
 test('files and demo views never schedule MCP tool calls', () => {

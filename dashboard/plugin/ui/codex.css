@@ -345,6 +345,35 @@ body:has(.sample[data-status="Stale"]) .agent-status.working { color: var(--mute
 .agent-status.interrupted { color: #f2bf73; background: #3b2e1d; }
 .agent-status.failed { color: #ffa29a; background: #482425; }
 .agent-status.unknown::before { background: none; border: 1px solid currentColor; }
+
+/* Review worker turns and task blocks without changing either status. */
+.attention {
+  margin: 12px 0; padding: 0 12px; border: 1px solid var(--border);
+  border-radius: 10px; background: #202020; overflow-wrap: anywhere;
+}
+.attention h2 {
+  display: flex; align-items: center; gap: 7px; padding-block: 10px;
+  font-size: 13px; color: var(--warning);
+}
+.attention h2 small { color: inherit; }
+.attention-note { margin-bottom: 10px; font-size: 12px; color: var(--secondary); }
+.attention-item {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 2px 12px;
+  padding-block: 9px; border-top: 1px solid var(--border);
+}
+.attention-detail {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 3px 7px;
+  flex: 1 1 165px; min-width: 0; font-size: 13px;
+}
+.attention-detail small { flex-basis: 100%; }
+.attention-detail .view-link {
+  display: inline; min-height: 24px; max-width: 100%; font-size: inherit; overflow-wrap: anywhere;
+}
+.attention-item > .view-link { font-size: 12px; }
+.task-row:focus {
+  outline: 2px solid var(--link); outline-offset: 2px; border-radius: 6px;
+  background: var(--hover);
+}
 .node.ancestor { flex-wrap: wrap; color: var(--muted); font-size: 12px; padding-block: 9px; }
 .organization { --step: clamp(17px, 6.5vw, 28px); --line: #464646; margin: 4px 0 16px; }
 .organization ul { list-style: none; padding: 0; margin: 0; }

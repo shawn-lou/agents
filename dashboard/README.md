@@ -41,6 +41,14 @@ Codex carries direct messages. Orbit records brief assignments, dependencies, de
 - **All sessions** in Messages or Usage covers the selected project. The separate activity chart below uses its own time range.
 - **Agent library** validates files from the project's `dates/` directory. Set `ORBIT_LIBRARY` to the agents repository root in the launching environment to use that library from another workspace. Normal tool results exclude profile bodies.
 
+### Attention Center
+
+In the live panel, **Team** and **Tasks** share an **Attention** summary for the selected session. It lists failed and interrupted subagents even when **Show inactive** is off. Each worker appears once. When the owner path identifies a single agent, select an assignment ID to jump to its task. Select **Worker updates** to read the worker’s public progress and replies. Press Escape to return. A reply may cover several assignments.
+
+Select **View task** to inspect a blocked assignment and its dependencies in **Tasks**. Only tasks explicitly marked blocked trigger a task alert. A pending task waiting on another task is normal. A failed turn leaves the registered task status unchanged. The delegator decides whether to retry work or update the assignment.
+
+If the header says **Partial**, check the status indicator for missing history or task data. **Stale** means you are seeing the last successful reading. Static snapshots omit the Attention Center.
+
 ## Presentation
 
 The `orbit_open_panel` tool declares a thread entrypoint. It accepts empty arguments and looks up the host-supplied thread ID. Each conversation gets a separate panel. Visible panels and inline components refresh every ten seconds. Updates wait for an open picker or search to close. Failed requests keep the last reading marked stale and retry automatically. Select the status indicator for the version and last capture time. Snapshot files remain static.

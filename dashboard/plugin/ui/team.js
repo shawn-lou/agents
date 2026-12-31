@@ -310,6 +310,69 @@ function taskEntries(session) {
   return rows;
 }
 
+const taskIdPattern = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$/;
+const taskLabel = status => Object.hasOwn(taskStates, status) ? taskStates[status][0] : 'Unknown';
+
+// Read the complete roster, independently of the Team filter. A unique path
+// connects assignments to a worker, never a particular turn to a task outcome.
+function attentionPanel(session, rows = taskEntries(session)) {
+  if (!embedded) return '';
+  const capture = typeof source === 'undefined' ? {} : source;
+  const notes = [];
+  if (capture.status === 'Stale') {
+    const time = capture.observed ? new Date(capture.observed).toTimeString().slice(0, 8) : '';
+    notes.push(time ? `Stale · Last updated ${time}.` : 'Stale data.');
+  }
+  if (capture.historyUnavailable) notes.push('Activity history unavailable.');
+  if (session.tasksUnavailable) notes.push('Task registry unavailable.');
+
+  const workers = new Map();
+  for (const agent of session.agents || []) {
+    if (agent.parentId == null || agent.id === session.id || !agent.id) continue;
+    if (agent.status === 'failed' || agent.status === 'interrupted') {
+      workers.set(agent.id, {agent, assigned: []});
+    }
+  }
+  const tasks = new Map();
+  for (const {task, owner} of rows) {
+    if (!task) continue;
+    tasks.set(task.id, task);
+    if (owner) workers.get(owner.id)?.assigned.push(task.id);
+  }
+  const validSession = threadIdPattern.test(session.id);
+  const taskLink = (id, worker = '') => {
+    if (!validSession || !taskIdPattern.test(id)) return worker ? html(id) : '';
+    return `<button class="view-link" data-attention-task="${id}" data-session="${session.id}"
+      ${worker ? `data-assigned="${html(worker)}"` : ''} aria-label="View task ${id}">${worker ? html(id) : 'View task'}</button>`;
+  };
+  const item = (name, state, label, detail, action) => `<article class="attention-item">
+    <div class="attention-detail"><b>${html(name)}</b>
+      <span class="agent-status ${state}">${label}</span>
+      ${detail ? `<small>${detail}</small>` : ''}</div>
+    ${action}</article>`;
+  const items = [];
+  for (const {agent, assigned} of workers.values()) {
+    const label = agent.status === 'failed' ? 'Last turn failed' : 'Last turn interrupted';
+    const action = validSession && threadIdPattern.test(agent.id) ?
+      `<button class="view-link" data-attention-agent="${agent.id}" data-session="${session.id}"
+        aria-label="Worker updates for ${html(agent.name)}">Worker updates</button>` : '';
+    const detail = assigned.length ? 'Assigned ' + assigned.map(id => taskLink(id, agent.id)).join(', ') : '';
+    items.push(item(`${agent.agentPath || agent.name} · ${shortId(agent.id)}`, agent.status, label, detail, action));
+  }
+  for (const task of tasks.values()) {
+    if (task.status !== 'blocked') continue;
+    const unmet = (task.dependencies || []).filter(id => tasks.get(id)?.status !== 'done')
+      .map(id => `${html(id)} (${taskLabel(tasks.get(id)?.status)})`);
+    const detail = unmet.length ? 'Unmet prerequisites ' + unmet.join(', ') : '';
+    items.push(item(`${task.id} · ${task.title}`, 'interrupted', 'Blocked', detail, taskLink(task.id)));
+  }
+  if (!items.length && !notes.length) return '';
+  return `<section class="attention" aria-label="Attention">
+    <h2>Attention${items.length ? ` <small>${items.length}</small>` : ''}</h2>
+    ${notes.length ? `<p class="attention-note">${notes.join(' ')}</p>` : ''}
+    ${items.join('')}</section>`;
+}
+
 function agentActivityRow(agent) {
   const leaf = agent.agentPath?.split('/').pop().replace(/[-_]+/g, ' ').trim();
   const name = html(agent.name);
@@ -327,15 +390,20 @@ function tasksPanel(session, rows = taskEntries(session)) {
   if (!rows.length) return warning || empty('No tasks recorded', 'Use $orbit:coordinator in the chat to start a coordinated task.');
   const note = rows.some(row => row.agent) ?
     '<p class="interaction-note">Agent activity uses names or paths and shows the latest turn status. A completed turn does not confirm task completion.</p>' : '';
+  const states = new Map(rows.filter(row => row.task).map(({task}) => [task.id, task.status]));
   return warning + note + rows.map(({agent, task, owner}) => {
     if (agent) return agentActivityRow(agent);
     const [label, style] = Object.hasOwn(taskStates, task.status) ? taskStates[task.status] : ['Unknown', 'unknown'];
-    return `<article class="task-row" data-source="registered">
+    const target = embedded ?
+      ` data-task-id="${html(task.id)}" data-session="${html(session.id || '')}" tabindex="-1"` : '';
+    const dependencies = task.dependencies?.map(id =>
+      embedded ? `${id} (${taskLabel(states.get(id))})` : id);
+    return `<article class="task-row" data-source="registered"${target}>
       <div class="task-heading"><small>${embedded ? 'Registered task · ' : ''}${html(task.id)}</small><span class="agent-status ${style}">${label}</span></div>
       <b>${html(task.title)}</b>
       <small>Owner ${owner ? html(owner.name)+' · ' : ''}<code>${html(task.owner)}</code></small>
       ${task.scope ? `<small>Scope <code>${html(task.scope)}</code></small>` : ''}
-      ${task.dependencies?.length ? `<small>Depends on ${html(task.dependencies.join(', '))}</small>` : ''}
+      ${dependencies?.length ? `<small>Depends on ${html(dependencies.join(', '))}</small>` : ''}
     </article>`;
   }).join('');
 }
@@ -424,7 +492,8 @@ function teamBoard() {
         <h2>Latest messages</h2><button class="view-link" data-board="messages">View all${icon('ChevronRight', 13)}</button>
       </div>${messageList(list, true)}`;
   }
-  return `<section id="board" aria-label="Session team">${tabs}${contents}</section>`;
+  const attention = board.tab === 'team' || board.tab === 'tasks' ? attentionPanel(selected, tasks) : '';
+  return `<section id="board" aria-label="Session team">${tabs}${attention}${contents}</section>`;
 }
 
 function updateBoard(control) {

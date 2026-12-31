@@ -441,7 +441,8 @@ function go(page) {
 
 function act(button) {
   const {action, option, menu, metric, actor, format} = button.dataset;
-  if (action === 'agent') return openAgent(button);
+  if (action === 'agent' || button.dataset.attentionAgent) return openAgent(button);
+  if (button.dataset.attentionTask) return openTask(button);
   if (action === 'agent-back') return $('#agent-view').close();
   if (action === 'agent-refresh') return readAgent();
   if (action === 'agent-older') return readAgent(viewer.before);
@@ -539,12 +540,22 @@ function refreshPage() {
   const scroll = $('.org-viewport')?.scrollLeft;
   const focus = document.activeElement;
   const ref = focus.closest('.node')?.dataset.id;
+  const attention = ['attentionAgent','attentionTask','taskId'].find(k => Object.hasOwn(focus.dataset, k));
+  const position = attention && focus.getBoundingClientRect();
   const controls = ['board','layout','zoom','metric','actor','boardSelect','menu','action'];
   const key = controls.find(k => Object.hasOwn(focus.dataset, k));
   renderPage();
   for (const node of document.querySelectorAll('.node')) node.open = open.includes(node.dataset.id);
   if (scroll !== undefined && $('.org-viewport')) $('.org-viewport').scrollLeft = scroll;
-  if (ref) {
+  if (attention) {
+    // A task ID can recur across sessions and in both assignment and blocked links.
+    const next = [...document.querySelectorAll('[data-session]')].find(b =>
+      b.dataset.session === focus.dataset.session && b.dataset[attention] === focus.dataset[attention] &&
+      b.dataset.assigned === focus.dataset.assigned);
+    const target = next || $('.board-tabs [aria-pressed="true"]') || $('#main');
+    target.focus({preventScroll:true});
+    if (position.bottom > 0 && position.top < innerHeight) target.scrollIntoView({block:'nearest'});
+  } else if (ref) {
     const node = [...document.querySelectorAll('.node')].find(n => n.dataset.id === ref);
     node?.querySelector(focus.localName)?.focus({preventScroll:true});
   } else if (key && !focus.isConnected) {
@@ -556,6 +567,7 @@ function refreshPage() {
 
 function loadDashboard(data, scope) {
   applyActivity(data, data.observed);
+  source.historyUnavailable = Boolean(data.historyUnavailable);
   source.focus = data.focus;
   source.observed = data.observed;
   source.scope = scope;
@@ -591,8 +603,10 @@ function chooseProject(note) {
 function unavailable() {
   if (threadPanel && !source.observed && source.scope) return chooseProject('Unable to read this project. Check the directory and local Codex index.');
   source.status = source.observed ? 'Stale' : 'Offline';
-  if (!source.observed || !interacting()) renderShell();
+  if (source.observed && interacting()) return;
+  renderShell();
   if (!source.observed) renderPage();
+  else if ($('#board')) refreshPage();
 }
 
 // MCP Apps communicates with the embedding host. A snapshot has no bridge.
@@ -601,14 +615,16 @@ let viewer;
 
 function openAgent(button) {
   if (viewer || !embedded) return;
-  const {session, agent} = button.dataset;
+  const {session, attentionAgent, agent = attentionAgent} = button.dataset;
   const selected = teamScope().selected;
   const member = selected?.agents.find(a => a.id === agent && a.parentId !== null);
   if (!member || selected.id !== session) return;
   const pane = $('#agent-view');
+  const {scrollX, scrollY} = window;
+  const back = attentionAgent && board.tab === 'tasks' ? 'Tasks' : 'Team';
   viewer = {session, agent, pane};
   pane.innerHTML = `<header>
-    <button class="view-link" data-action="agent-back" autofocus>${icon('ChevronRight', 15)} Team</button>
+    <button class="view-link" data-action="agent-back" autofocus>${icon('ChevronRight', 15)} ${back}</button>
     <b>${html(member.name)}</b>
     <button class="square" data-action="agent-refresh" title="Refresh updates" aria-label="Refresh updates">${icon('Refresh',16)}</button>
   </header>
@@ -622,10 +638,25 @@ function openAgent(button) {
     clearTimeout(viewer.timer);
     viewer = null;
     pane.replaceChildren();
+    if (button.isConnected && teamScope().selected?.id === session) {
+      button.focus({preventScroll:true});
+      window.scrollTo(scrollX, scrollY);
+    }
     scheduleRefresh();
   };
   pane.showModal();
   readAgent();
+}
+
+function openTask(button) {
+  const {session, attentionTask: taskId} = button.dataset;
+  const {selected} = teamScope();
+  if (!embedded || viewer || !selected || selected.id !== session || selected.tasksUnavailable ||
+      !selected.tasks?.some(task => task.id === taskId)) return;
+  if (board.tab !== 'tasks') updateBoard($('.board-tabs [data-board="tasks"]'));
+  const target = [...document.querySelectorAll('[data-task-id]')].find(row => row.dataset.taskId === taskId);
+  target?.focus({preventScroll:true});
+  target?.scrollIntoView({block:'nearest'});
 }
 
 function readAgent(before) {
