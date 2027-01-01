@@ -4,7 +4,7 @@
       "command": "python3",
       "args": ["-B", "./orbit.py", "--stdio"],
       "cwd": ".",
-      "env_vars": ["CODEX_HOME", "CODEX_THREAD_ID", "CODEX_ELECTRON_RESOURCES_PATH", "LOCALAPPDATA", "ORBIT_LIBRARY", "ORBIT_SESSIONS", "ORBIT_SESSION_LIMIT"]
+      "env_vars": ["CODEX_HOME", "CODEX_THREAD_ID", "CODEX_ELECTRON_RESOURCES_PATH", "LOCALAPPDATA", "ORBIT_LIBRARY", "ORBIT_SESSIONS", "ORBIT_SESSION_LIMIT", "ORBIT_SESSION_PERSIST"]
     }
   }
 }

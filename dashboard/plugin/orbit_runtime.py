@@ -6,7 +6,12 @@ from pathlib import Path
 import subprocess
 import sys
 
-SDK_VERSION = "0.180.0"
+SDK_VERSION = "0.180.0"  # Tested release, not a runtime requirement.
+SESSIONS_DISABLED = "Sessions are off. Set ORBIT_SESSIONS=1 and restart Codex to enable them."
+
+
+def sessions_enabled():
+    return os.environ.get("ORBIT_SESSIONS") == "1"
 
 
 def interpreters(home: Path, windows: bool):
@@ -40,23 +45,18 @@ def sdk_installed():
 
 def _worker_imports():
     """Exercise the same imports as session_sdk.Worker without creating a client."""
-    from importlib.metadata import version
-
-    if version("openai-codex") != SDK_VERSION:
-        return False
-    from openai_codex import CodexConfig, ExternalMessage, Thread, __version__
+    from openai_codex import CodexConfig, ExternalMessage, Thread
     from openai_codex.client import CodexClient
-    from openai_codex.generated.v2_all import (
-        ConfigReadResponse, ConfigRequirementsReadResponse, ListMcpServerStatusResponse,
-        MessagePhase, ModelListResponse,
-    )
 
-    return __version__ == SDK_VERSION
+    return all(callable(item) for item in (
+        CodexConfig, ExternalMessage, Thread, Thread.read, Thread.turn,
+        CodexClient, CodexClient.initialize, CodexClient.thread_start,
+    ))
 
 
 def select_runtime(home: Path):
     """Probe before replacing the server so stale environments don't break Native."""
-    if os.environ.get("ORBIT_SESSIONS") == "0":
+    if not sessions_enabled():
         return
     for python in interpreters(home, os.name == "nt"):
         venv = python.parent.parent

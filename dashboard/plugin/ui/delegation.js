@@ -26,7 +26,7 @@ function policyValues(settings) {
     'Total Workers': limits.workers, 'Parallel Workers': limits.parallel_workers,
     'Worker routes': limits.runtimes.map(policyCaption).join(' + '),
     'Preferred route': policyCaption(worker.runtime),
-    'Allowed models': Object.keys(settings.models).sort().join(', '),
+    'Allowed models': Object.keys(settings.models).sort().join(', ') || 'Any supported model',
   };
   for (const [id, model] of Object.entries(settings.models)) {
     values['Efforts · '+id] = model.efforts?.join(', ') || 'Unrestricted';
@@ -54,7 +54,7 @@ function validatePolicy(settings) {
   }
   if (!limits.runtimes.length) return 'Choose at least one Worker route.';
   if (worker.runtime !== 'auto' && !limits.runtimes.includes(worker.runtime)) return 'Choose a preferred route that is allowed.';
-  if (!Object.keys(models).length) return 'Add at least one model.';
+  const restricted = Object.keys(models).length > 0;
   for (const [id, {efforts}] of Object.entries(models)) {
     if (!policyName(id)) return 'Use an exact model ID.';
     if (efforts && (!efforts.length || !efforts.every(policyName) || new Set(efforts).size !== efforts.length)) {
@@ -64,8 +64,8 @@ function validatePolicy(settings) {
   for (const [role, label] of Object.entries(policyRoles)) {
     const model = settings[role].model ?? settings.defaults.model;
     const effort = settings[role].effort ?? settings.defaults.effort;
-    if (model !== 'auto' && !Object.hasOwn(models, model)) return label+' preference needs an allowed model or Auto.';
-    const options = model === 'auto' ? Object.values(models) : [models[model]];
+    if (model !== 'auto' && (!policyName(model) || (restricted && !Object.hasOwn(models, model)))) return label+' preference needs an allowed model or Auto.';
+    const options = !restricted ? [{}] : model === 'auto' ? Object.values(models) : [models[model]];
     if (effort !== 'auto' && (!policyName(effort) || !options.some(m => !m.efforts || m.efforts.includes(effort)))) {
       return label+' effort does not match the allowed model choices.';
     }
@@ -98,10 +98,11 @@ function policySummary(item, defaults, view) {
 
 function policyCapacity(data, item, view) {
   const preview = item.preview;
-  if (data.sessions_enabled === false) return '<p>Session tools disabled by the host.</p>';
+  if (data.sessions_enabled === false) return '<p>Sessions are off. Set ORBIT_SESSIONS=1 and restart Codex to enable them.</p>';
   if (!preview) return '<p>Shared Session capacity unavailable.</p>';
   const rows = preview.sessions || [];
-  return `<div class="policy-actions"><small>${preview.limit ?
+  return `<div class="policy-actions"><small>${preview.limit === null ?
+      'Active shared Session turns · '+html(preview.process_active)+' · No cap' : preview.limit ?
       html(preview.process_active)+' of '+html(preview.limit)+' shared Session turns active' :
       'Session limit unavailable. Check personal settings.'}</small>
     ${rows.length ? policyButton('sessions', (view.sessions ? 'Hide' : 'Show')+' Sessions ('+rows.length+')') : ''}</div>
@@ -131,7 +132,8 @@ function policyEditor(view) {
       value="${route}" ${draft.limits.runtimes.includes(route) ? 'checked' : ''}>${policyCaption(route)}</label>`).join('')}</div>
     ${select('worker.runtime','Preferred route',draft.worker.runtime,['auto','native','session'])}
     <h3>Allowed models</h3>
-    <p>Separate effort names with commas. Leave blank to allow any supported effort.</p>
+    <p>An empty list allows any supported model. Add IDs to restrict the list.
+      Separate effort names with commas or leave blank for any supported effort.</p>
     ${models.map(id => `<div class="policy-model">
       <div class="policy-actions"><b>${html(id)}</b>${policyButton('remove','Remove',false,
         `data-model="${html(id)}" aria-label="Remove ${html(id)}"`)}</div>
@@ -143,7 +145,9 @@ function policyEditor(view) {
     <p>Roles inherit shared preferences. Auto clears a preference. Leaders require an explicit request.</p>
     <datalist id="effort-options">${[...efforts].map(e => `<option value="${html(e)}"></option>`).join('')}</datalist>
     ${Object.entries(policyRoles).map(([role, label]) => `<div class="policy-grid">
-      ${select(role+'.model',label+' model',draft[role].model,[...(role === 'defaults' ? [] : [undefined]), 'auto',...models])}
+      ${models.length ? select(role+'.model',label+' model',draft[role].model,[...(role === 'defaults' ? [] : [undefined]), 'auto',...models]) :
+        `<label>${label} model<input data-setting="${role}.model" value="${html(draft[role].model ?? '')}"
+          placeholder="${role === 'defaults' ? 'Auto' : 'Inherit'}"></label>`}
       <label>${label} effort<input data-setting="${role}.effort" value="${html(draft[role].effort ?? '')}"
         placeholder="${role === 'defaults' ? 'Auto' : 'Inherit'}" list="effort-options"></label></div>`).join('')}
     <div class="policy-actions">${policyButton('advanced',view.advanced ? 'Hide advanced' : 'Advanced')}</div>
@@ -184,6 +188,7 @@ function policyBody(session, item, view) {
     ${error}<div class="policy-actions">${changes.length && !view.error ? policyButton('save','Save changes',true) : ''}
     ${policyButton('back','Back to edit')}${discard}</div>`;
   return `<div class="policy-actions"><b>Draft from r${html(view.base)}</b>${discard}</div>
+    ${data.sessions_enabled === false ? '<p>Sessions are off. Saving a route does not enable Session tools.</p>' : ''}
     ${policyEditor(view)}${error}
     <div class="policy-actions">${policyButton('review','Review changes',true)}${discard}</div>`;
 }

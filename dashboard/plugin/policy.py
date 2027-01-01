@@ -6,10 +6,10 @@ import re
 from threading import Lock
 import tomllib
 
+from orbit_runtime import sessions_enabled
 
 RUNTIMES = ("native", "session")
 DEFAULT_MODEL = "gpt-6.3-astra"
-SESSION_TURNS = 3
 _ceilings = {}
 _settings_lock = Lock()
 
@@ -52,15 +52,20 @@ def normalize(raw):
         raise ValueError("version: set the integer version to 1.")
 
     limits = _table(raw.get("limits", {}), "limits", ("workers", "parallel_workers", "session_turns", "runtimes"))
+    turns = limits.get("session_turns")
+    routes = list(RUNTIMES) if sessions_enabled() else ["native"]
+    worker = raw.get("worker")
+    if isinstance(worker, dict) and worker.get("runtime") == "session":
+        routes = list(RUNTIMES)  # Preserve explicit preferences while Session tools are off.
     limits = {
         "workers": _count(limits.get("workers"), "limits.workers"),
         "parallel_workers": _count(limits.get("parallel_workers"), "limits.parallel_workers"),
-        "session_turns": _count(limits.get("session_turns", SESSION_TURNS), "limits.session_turns", 1),
-        "runtimes": _options(limits.get("runtimes", list(RUNTIMES)), "limits.runtimes", lambda v: v in RUNTIMES),
+        "session_turns": None if turns is None else _count(turns, "limits.session_turns", 1),
+        "runtimes": _options(limits.get("runtimes", routes), "limits.runtimes", lambda v: v in RUNTIMES),
     }
-    allowed = raw.get("models", {DEFAULT_MODEL: {}})
-    if not isinstance(allowed, dict) or not allowed or not all(_name(model) for model in allowed):
-        raise ValueError('models: supply at least one exact model ID in a quoted model table.')
+    allowed = raw.get("models", {})
+    if not isinstance(allowed, dict) or not all(_name(model) for model in allowed):
+        raise ValueError('models: use quoted model tables with exact model IDs.')
     models = {}
     for model, entry in allowed.items():
         _table(entry, "models.<id>", ("efforts",))
@@ -80,9 +85,9 @@ def normalize(raw):
         result[role] = prefs
         model = prefs.get("model", result["defaults"]["model"])
         effort = prefs.get("effort", result["defaults"]["effort"])
-        if model != "auto" and (not isinstance(model, str) or model not in models):
+        if model != "auto" and (not _name(model) or (models and model not in models)):
             raise ValueError(f"{role}.model: choose an allowed model or auto.")
-        candidates = models.values() if model == "auto" else [models[model]]
+        candidates = (models.values() if model == "auto" else [models.get(model, {})]) or [{}]
         if effort != "auto" and (not _name(effort) or not any(
                 "efforts" not in entry or effort in entry["efforts"] for entry in candidates)):
             raise ValueError(f"{role}.effort: choose an effort allowed for the selected model or auto.")
@@ -135,14 +140,14 @@ def defaults(home):
             # A readable tighter ceiling still applies if another field is broken.
             if key in _ceilings and type(cap) is int and 0 < cap <= 2**53 - 1:
                 prior = _ceilings[key]
-                _ceilings[key] = min(cap, prior if prior is not None else _environment_limit() or SESSION_TURNS)
+                _ceilings[key] = cap if prior is None else min(cap, prior)
             raise
         _ceilings[key] = cap
         return settings
 
 
 def session_limit(home):
-    """Apply both explicit ceilings. Three is a fallback, never an implicit cap."""
+    """Return the tighter explicit ceiling, None for no cap, or zero for invalid settings."""
     try:
         defaults(home)
     except ValueError:
@@ -151,5 +156,5 @@ def session_limit(home):
     configured = _ceilings.get(Path(home).absolute(), 0)
     ceiling = _environment_limit()
     if ceiling is None:
-        return SESSION_TURNS if configured is None else configured
+        return configured
     return ceiling if configured is None else min(ceiling, configured)

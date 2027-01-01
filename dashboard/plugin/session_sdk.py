@@ -1,20 +1,17 @@
-"""One read-only, ephemeral Codex session. The optional SDK loads on first use."""
+"""One App Server Worker using its host configuration and verified parent permissions."""
 
 from contextlib import ExitStack, suppress
 import os
-from pathlib import Path
 import shutil
-import tempfile
 import threading
-import tomllib
 
-from collector import usage_from_record
+from approval_bridge import Approvals
+from collector import usage_from_record, workspace_path
 from orbit_runtime import SDK_VERSION, sdk_installed
 from policy import DEFAULT_MODEL as MODEL
 
 TOOL = "orbit_assignment"
 STOP_GRACE_SECONDS = 5
-OFF = "apps plugins hooks shell_tool computer_use image_generation memories multi_agent multi_agent_v2 code_mode".split()
 
 
 class WorkerError(RuntimeError):
@@ -27,32 +24,29 @@ def runtime_issue():
         return "Install the Codex CLI and make codex available on Orbit's PATH."
     if sdk_installed():
         return None
-    return f"Install openai-codex=={SDK_VERSION} in Orbit's Python environment."
+    return f"Install a compatible SDK in Orbit's Python environment, e.g. openai-codex=={SDK_VERSION}."
 
 
-def _deny(method, params):
-    # SDK 0.180.0's default handler accepts file and command requests.
-    if method in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval"):
-        return {"decision": "decline"}
-    if method == "item/permissions/requestApproval":
-        return {"permissions": {}, "scope": "turn"}
-    if method == "item/tool/requestUserInput":
-        return {"answers": {}}
-    if method == "mcpServer/elicitation/request":
-        return {"action": "decline", "content": None, "_meta": None}
-    raise ValueError("Unexpected server request")
+def _thread_config(sandbox, effort):
+    config = {} if effort is None else {"model_reasoning_effort": effort}
+    # thread/start accepts a mode. Retain the parent mode's detailed settings
+    # and verify the resulting policy before the thread receives any work.
+    if sandbox["type"] == "workspaceWrite":
+        config["sandbox_workspace_write"] = {
+            "writable_roots": sandbox["writableRoots"],
+            "network_access": sandbox["networkAccess"],
+            "exclude_slash_tmp": sandbox["excludeSlashTmp"],
+            "exclude_tmpdir_env_var": sandbox["excludeTmpdirEnvVar"],
+        }
+    return config
 
 
-def _overrides():
-    # Empty TOML tables merge with configured servers. Disable each by name.
-    path = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "config.toml"
-    servers = tomllib.loads(path.read_text(encoding="utf-8")).get("mcp_servers", {}) if path.exists() else {}
-    return (
-        'web_search="disabled"', "notify=[]", "agents.enabled=false",
-        'sandbox_mode="read-only"', 'approval_policy="never"',
-        *(f"features.{feature}=false" for feature in OFF),
-        *(f"mcp_servers.{name}.enabled=false" for name in servers),
-    )
+def _comparable(sandbox, cwd):
+    if sandbox["type"] != "workspaceWrite":
+        return sandbox
+    # Codex drops the implicit workspace from its list of additional roots.
+    roots = {workspace_path(root) for root in sandbox["writableRoots"]}
+    return dict(sandbox, writableRoots=roots - {workspace_path(cwd)})
 
 
 def _interrupt(turn):
@@ -61,48 +55,14 @@ def _interrupt(turn):
         turn.interrupt()
 
 
-def _select_effort(model_info, requested, allowed):
-    if requested is None and allowed is None:
-        return None  # Leave the user's configured default intact.
-    choices = [item.reasoning_effort for item in model_info.supported_reasoning_efforts
-               if allowed is None or item.reasoning_effort in allowed]
-    if requested is not None:
-        if requested not in choices:
-            raise WorkerError("The requested reasoning effort is unavailable for this model or assignment.")
-        return requested
-    if not choices:
-        raise WorkerError("This model supports none of the permitted reasoning efforts.")
-    default = model_info.default_reasoning_effort
-    return default if default in choices else choices[0]
-
-
-def _model_info(client, model):
-    from openai_codex.generated.v2_all import ConfigRequirementsReadResponse, ModelListResponse
-
-    policy = client.request("configRequirements/read", {}, response_model=ConfigRequirementsReadResponse)
-    if policy.requirements:
-        providers = policy.requirements.allowed_model_providers
-        if providers is not None and "openai" not in providers:
-            raise WorkerError("The OpenAI provider is unavailable under this Codex policy.")
-    params = {"modelProvider": "openai"}
-    seen = set()
-    while True:
-        page = client.request("model/list", params.copy(), response_model=ModelListResponse)
-        for entry in page.data:
-            if entry.model == model:
-                return entry
-        if not page.next_cursor or page.next_cursor in seen:
-            raise WorkerError("The requested model is unavailable in the OpenAI model catalog.")
-        seen.add(page.next_cursor)
-        params["cursor"] = page.next_cursor
-
-
 class Worker:
-    def __init__(self, model=None, effort=None, allowed_efforts=None):
-        self.model = MODEL if model is None else model
+    def __init__(self, model=None, effort=None, allowed_efforts=None, *, policy=None):
+        self.policy = policy
+        self.approvals = Approvals()
+        self.model = model
         self.effort = effort
         self.allowed_efforts = None if allowed_efforts is None else tuple(allowed_efforts)
-        self.observed_model = self.observed_effort = None
+        self.observed_model = self.observed_effort = self.observed_provider = None
         self.readings = (None, None)
         self.dispatched = self.terminal = False
         self.thread_id = None
@@ -124,50 +84,59 @@ class Worker:
                 raise WorkerError(issue)
             self._stop = False
 
+    def _observe_selection(self, model, provider, effort):
+        self.observed_model = model
+        self.observed_provider = provider
+        self.observed_effort = getattr(effort, "value", effort)
+        if self.model is not None and self.model != model:
+            raise WorkerError("The host did not select the requested Worker model.")
+        if ((self.effort is not None and self.effort != self.observed_effort)
+                or (self.allowed_efforts is not None and self.observed_effort not in self.allowed_efforts)):
+            raise WorkerError("The host did not select an allowed Worker effort.")
+
     def _open(self):
-        from openai_codex import CodexConfig, Thread, __version__
+        policy = self.policy
+        if not policy:
+            raise WorkerError("Missing verified Coordinator permissions.")
+        from openai_codex import CodexConfig, Thread
         from openai_codex.client import CodexClient
-        from openai_codex.generated.v2_all import ConfigReadResponse, ListMcpServerStatusResponse
 
         binary = shutil.which("codex")
-        if not binary or __version__ != SDK_VERSION:
-            raise WorkerError(f"Session Worker requires codex on PATH and openai-codex=={SDK_VERSION}.")
+        if not binary:
+            raise WorkerError("Install the Codex CLI and make codex available on Orbit's PATH.")
         with ExitStack() as resources:
-            cwd = resources.enter_context(tempfile.TemporaryDirectory(prefix="orbit-session-"))
-            cfg = CodexConfig(codex_bin=binary, cwd=cwd, experimental_api=False,
-                              config_overrides=_overrides())
-            client = resources.enter_context(CodexClient(cfg, approval_handler=_deny))
+            cwd = policy["cwd"]
+            # Granular approval policies require the experimental protocol in SDK 0.180.
+            cfg = CodexConfig(codex_bin=binary, cwd=cwd, experimental_api=isinstance(policy["approvalPolicy"], dict))
+            client = resources.enter_context(CodexClient(cfg, approval_handler=self.approvals))
             with self._lock:
                 if self._closed or self._stop:
                     return
                 self._resources = resources.pop_all()
             client.initialize()
-            effective = client.request("config/read", {"cwd": cwd}, response_model=ConfigReadResponse)
-            settings = effective.config.model_dump(mode="json")
-            status = client.request("mcpServerStatus/list", {}, response_model=ListMcpServerStatusResponse)
-            if (settings["agents"]["enabled"] is not False or settings["web_search"] != "disabled"
-                    or settings["notify"] or any(settings["features"].get(f) is not False for f in OFF)
-                    or any(s.get("enabled", True) for s in settings.get("mcp_servers", {}).values())
-                    or status.next_cursor or any(s.tools for s in status.data)):
-                raise WorkerError("Cannot confirm that external tools are disabled.")
-            model_info = _model_info(client, self.model)
-            effort = _select_effort(model_info, self.effort, self.allowed_efforts)
-            options = {} if effort is None else {"config": {"model_reasoning_effort": effort}}
-            opened = client.thread_start(dict(cwd=cwd, model=self.model, modelProvider="openai", ephemeral=True,
-                                              sandbox="read-only", approvalPolicy="never",
-                                              approvalsReviewer="user", **options))
+            sandbox = policy["sandboxPolicy"]
+            effort = self.effort
+            if effort is None and self.allowed_efforts:
+                effort = self.allowed_efforts[0]
+            # Omit unset fields so the host can apply its provider, model, tools and effort.
+            ephemeral = os.environ.get("ORBIT_SESSION_PERSIST") != "1"
+            params = dict(cwd=cwd, ephemeral=ephemeral, sandbox=policy["sandbox"],
+                          approvalPolicy=policy["approvalPolicy"], approvalsReviewer=policy["approvalsReviewer"])
+            if self.model is not None:
+                params["model"] = self.model
+            if config := _thread_config(sandbox, effort):
+                params["config"] = config
+            opened = client.thread_start(params)
             data = opened.model_dump(mode="json", by_alias=True)
-            self.observed_model = opened.model
-            self.observed_effort = data["reasoningEffort"]
-            if (data["sandbox"] != {"type": "readOnly", "networkAccess": False}
-                    or data["approvalPolicy"] != "never" or data["approvalsReviewer"] != "user"
-                    or data["cwd"] != cwd or opened.model != self.model or opened.model_provider != "openai"
-                    or (effort is not None and self.observed_effort != effort)
-                    or opened.instruction_sources or not opened.thread.ephemeral or opened.thread.turns):
-                raise WorkerError("Cannot confirm the requested model, effort and read-only session policy.")
+            self._observe_selection(opened.model, opened.model_provider, data["reasoningEffort"])
+            if (_comparable(data["sandbox"], cwd) != _comparable(sandbox, cwd)
+                    or data["approvalPolicy"] != policy["approvalPolicy"]
+                    or data["approvalsReviewer"] != policy["approvalsReviewer"]
+                    or workspace_path(data["cwd"]) != workspace_path(cwd)
+                    or opened.thread.ephemeral != ephemeral):
+                raise WorkerError("Cannot confirm the Coordinator permissions or thread persistence.")
             self.thread_id = opened.thread.id
             self._thread = Thread(client, self.thread_id)
-            self._cwd = Path(cwd)
 
     def run(self, message):
         with self._lock:
@@ -179,7 +148,7 @@ class Worker:
         try:
             result = self._execute(message)
         except ImportError:
-            error = WorkerError(f"Session Worker requires openai-codex=={SDK_VERSION}.")
+            error = WorkerError(f"Install a compatible SDK such as openai-codex=={SDK_VERSION}.")
         except WorkerError as exc:
             error = exc
         except Exception:
@@ -209,9 +178,7 @@ class Worker:
         state = self._thread.read().thread
         if state.id != self.thread_id or state.status.root.type != "idle":
             raise WorkerError("Cannot confirm that the Worker thread is idle.")
-        if (state.model_provider != "openai" or state.model != self.observed_model
-                or state.reasoning_effort != self.observed_effort):
-            raise WorkerError("The Worker model or effort changed. Use a new assignment.")
+        self._observe_selection(state.model, state.model_provider, state.reasoning_effort)
         brief = ExternalMessage(tool_name=TOOL, content=message)
         with self._lock:
             if self._stop:
@@ -242,43 +209,36 @@ class Worker:
 
     def _collect(self, turn):
         # The SDK's turn.run() drops model/rerouted events from the collected result.
-        from openai_codex.generated.v2_all import MessagePhase
-
+        final, latest = [], ""
         result = None
-        rerouted = False
-        items = []
         for event in turn.stream():
             payload = event.payload
             if event.method == "thread/tokenUsage/updated":
                 self._record_usage(turn, payload)
-                continue
-            if event.method == "model/rerouted":
+            elif event.method == "model/rerouted":
                 self.observed_model = getattr(payload, "to_model", None)
-                rerouted = True
-                self.interrupt()  # Drain the matching terminal event within the stop grace period.
-            if event.method == "item/completed":
+            elif event.method in ("item/started", "item/completed"):
+                # Newer hosts can emit tool items unknown to the installed SDK.
+                item = getattr(getattr(payload, "item", None), "root", None)
+                if item is None:
+                    continue
                 if payload.turn_id != turn.id or payload.thread_id != self.thread_id:
                     raise WorkerError("Unexpected Worker response identity.")
-                items.append(payload.item.root)
-            if event.method == "turn/completed":
+                self.approvals.observe(event)
+                if event.method == "item/completed" and item.type == "agentMessage":
+                    latest = item.text
+                    if getattr(item.phase, "value", item.phase) == "final_answer":
+                        final.append(item.text)
+            elif event.method == "turn/completed":
                 if payload.thread_id != self.thread_id or payload.turn.id != turn.id:
                     raise WorkerError("Unexpected Worker response identity.")
                 result = payload.turn
                 self.terminal = result.status.value in {"completed", "failed", "interrupted"}
-        if rerouted:
-            raise WorkerError("Codex rerouted the Worker. The answer cannot be accepted.")
-        if not self.terminal or any(self._cwd.iterdir()):
-            raise WorkerError("Unexpected turn identity or workspace changes.")
-        if result.status.value == "interrupted":
-            return {"status": "interrupted", "turn": turn.id, "answer": ""}
-        messages = [i for i in reversed(items) if i.type == "agentMessage"]
-        answer = next((i.text for phase in (MessagePhase.final_answer, None)
-                       for i in messages if i.phase == phase), None)
-        if (result.status.value != "completed" or not answer
-                or [i.name for i in items if i.type == "functionCallOutput"] != [TOOL]
-                or any(i.type not in {"functionCallOutput", "agentMessage", "reasoning"} for i in items)):
-            raise WorkerError("Cannot verify the assignment source and final answer.")
-        return {"status": "completed", "turn": turn.id, "answer": answer}
+        if not self.terminal:
+            raise WorkerError("Missing terminal Worker response.")
+        if result.status.value == "failed":
+            raise WorkerError("The App Server reported a failed Worker turn.")
+        return {"status": result.status.value, "turn": turn.id, "answer": "\n".join(final) or latest}
 
     def interrupt(self):
         with self._lock:
@@ -290,6 +250,7 @@ class Worker:
                 self._deadline = threading.Timer(STOP_GRACE_SECONDS, self._disconnect)
                 self._deadline.daemon = True
                 self._deadline.start()
+        self.approvals.cancel()
         if turn:
             threading.Thread(target=_interrupt, args=(turn,), daemon=True).start()
         return True
@@ -307,4 +268,5 @@ class Worker:
             if self._closed:
                 return
             self._closed = self._stop = True
+        self.approvals.cancel()
         self._resources.close()

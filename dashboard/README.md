@@ -1,6 +1,6 @@
 # Orbit for Codex
 
-Orbit is a local [Codex plugin](plugin/.codex-plugin/plugin.json) with a team dashboard, per-Coordinator delegation settings and shared task tools. The MCP server runs over standard input and output. The dashboard and Native workflow require only Python 3.11+ on PATH as `python3` and its standard library. Independent App Server sessions additionally require the pinned Python SDK.
+Orbit is a local [Codex plugin](plugin/.codex-plugin/plugin.json) with a team dashboard, per-Coordinator delegation settings and shared task tools. The MCP server runs over standard input and output. The dashboard and Native workflow require only Python 3.11+ on PATH as `python3` and its standard library. Independent App Server sessions are off by default and require a compatible Python SDK when enabled.
 
 ## Install Orbit
 
@@ -16,6 +16,8 @@ codex plugin add orbit@personal-agents
 codex plugin list --marketplace personal-agents --json
 ```
 
+A standard install exposes 11 tools and needs no Session SDK. To opt in, follow [App Server setup](#independent-app-server-sessions).
+
 After installation, start a fresh Codex conversation. Invoke the **Orbit** skill with “Show the team dashboard for this conversation.” Codex can also use `orbit_get_dashboard` directly with the absolute workspace directory and an optional thread UUID. Use `codex plugin remove orbit@personal-agents` to remove the plugin. [OpenAI plugin packaging guide](https://developers.openai.com/plugins/build/plugins)
 
 ## Coordinate a task
@@ -24,9 +26,15 @@ Select **Coordinator** under Orbit in the skill picker. For example, send `$orbi
 
 The [skill](plugin/skills/coordinator/SKILL.md) includes both role instructions. No separate profile installation or global `AGENTS.md` change is required. A standalone `$coordinator` installed before Orbit 0.5 remains separate. Choose the qualified Orbit entry for shared tracking. Remove any earlier always-on guidance if you want manual activation only.
 
-The Coordinator chooses how many Workers to use and routes each assignment independently. Native Workers can inspect the checkout, edit files and use plugins. Independent sessions review supplied material in temporary read-only workspaces with plugins disabled. If you explicitly request a Leader, that Leader owns its branch and asks the Coordinator to operate any independent sessions on its behalf.
+The Coordinator uses Native agents by default. If you enable App Server sessions, it can choose either runtime based on the task, host capabilities and your settings. When you explicitly request a Leader, that Leader owns its branch and can ask the Coordinator to operate Session tools on its behalf.
 
 Codex carries direct messages. Orbit records brief assignments, dependencies, decisions and optional advisory file reservations under `$CODEX_HOME/orbit/teamwork.db` (normally `~/.codex/orbit/teamwork.db`). Records persist beyond the plugin cache. Only share information suitable for every participant in the team. The local database assumes one trusted operating-system account. Never include private conversations or credentials.
+
+### Session permissions
+
+Each App Server Session starts with the Coordinator's working directory, sandbox, approval policy and reviewer. A writable parent allows changes in the same checkout. **Edits persist after the Session closes.** If Orbit cannot verify or reproduce the policy, it blocks the launch. Codex and the account configuration determine which tools, plugins and delegation capabilities are available.
+
+Codex handles automatic review when configured. When a decision requires your input, the Coordinator polls `orbit_session_read` and a compatible MCP client presents the request. Review its scope before granting access. If the client cannot present the request, Orbit does not grant permission.
 
 ### Delegation settings
 
@@ -55,17 +63,29 @@ For teams linked to a Coordinator, task records and Session receipts survive a p
 
 ### Independent App Server sessions
 
-Orbit exposes 17 MCP tools by default, including `orbit_coordinator`, the app's `orbit_settings_save` and six session tools. Discovery starts no model and installs nothing. Running an independent session consumes model usage and requires a signed-in `codex` on PATH with access to the selected model (default `gpt-6.3-astra`). Use a trusted local account.
+**To opt in**, set `ORBIT_SESSIONS=1` in the environment that launches Codex, set up the SDK below and restart Codex. The plugin exposes 17 tools when enabled. To return to the 11 standard tools, unset the variable or set it to `0` and restart Codex. Tool discovery starts no model and installs nothing. Running a Session consumes model usage and requires a `codex` CLI on PATH with access to the selected model.
 
-Set up the SDK once per Codex home. The plugin starts with `python3`, then looks for a Python 3.11+ virtual environment with `openai-codex==0.180.0` under `$CODEX_HOME/orbit/venv` (default `~/.codex/orbit/venv`). Keep it outside the plugin cache so updates can reuse it. No activation, shell-specific PATH change or extra launcher inside the environment is needed. Use the same Codex home as the desktop app.
+**Skip SDK setup for a standard install.** If you opt in, use the same `ORBIT_SESSIONS=1` setting in the setup shell and configure the SDK once per Codex home. Orbit starts with `python3` and looks for a Python 3.11+ environment at `$CODEX_HOME/orbit/venv` (default `~/.codex/orbit/venv`). Use the same `CODEX_HOME` as the desktop app. Keep the SDK outside the plugin cache so updates can reuse it. Avoid global and `--user` installs, shell activation and PATH changes.
+
+Run the appropriate block from the installed plugin directory containing [orbit_runtime.py](plugin/orbit_runtime.py). Use the installed version from `codex plugin list --marketplace personal-agents --json` to locate `<CODEX_HOME>/plugins/cache/personal-agents/orbit/<installed-version>`. The probe checks the interpreter and the imports used by Session Workers. The examples install the tested version `openai-codex==0.180.0` only when needed. A compatible installation can use another version. Exit code 0 means the environment is ready. If setup fails, report the error and continue with Native and dashboard checks.
 
 **macOS** (also works in a POSIX shell on Linux)
 
 ```sh
-venv="${CODEX_HOME:-$HOME/.codex}/orbit/venv"
-python3 -m venv "$venv" &&
-  "$venv/bin/python" -m pip install openai-codex==0.180.0 &&
-  "$venv/bin/python" -m pip show openai-codex
+(
+  set -e
+  [ "${ORBIT_SESSIONS:-}" = 1 ] || exit 0
+  test -f ./orbit_runtime.py
+  venv="${CODEX_HOME:-$HOME/.codex}/orbit/venv"
+  py="$venv/bin/python"
+  if [ ! -d "$venv" ]; then python3 -m venv "$venv"; fi
+  test -f "$venv/pyvenv.cfg" && test -x "$py" || exit 1
+  if ! "$py" -B ./orbit_runtime.py "$venv"; then
+    "$py" -m pip install openai-codex==0.180.0
+    "$py" -B ./orbit_runtime.py "$venv"
+  fi
+  "$py" -m pip show openai-codex
+)
 ```
 
 **Windows PowerShell**
@@ -73,26 +93,47 @@ python3 -m venv "$venv" &&
 Check that `python3 -V` works outside any activated environment. If only `python.exe` works, enable the Python 3.11+ installation's `python3.exe` alias in Windows [Manage app execution aliases](https://docs.python.org/3.11/using/windows.html#the-microsoft-store-package) if available. If the alias is missing or opens the Store, one option is to install a Python 3.11+ package from the Microsoft Store that provides this alias. Confirm that `python3 -V` prints the expected version before proceeding. A PowerShell-only alias cannot start the plugin from Codex Desktop.
 
 ```powershell
-$codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
-$venv = Join-Path $codexHome 'orbit\venv'
-python3 -m venv $venv
-if ($LASTEXITCODE) { throw 'Could not create the Orbit environment' }
-& "$venv\Scripts\python.exe" -m pip install openai-codex==0.180.0
-if ($LASTEXITCODE) { throw 'Could not install the Orbit SDK' }
-& "$venv\Scripts\python.exe" -m pip show openai-codex
+& {
+    if ($env:ORBIT_SESSIONS -ne '1') { return }
+    if (!(Test-Path .\orbit_runtime.py)) { throw 'Run from the Orbit plugin directory' }
+    $codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+    $venv = Join-Path $codexHome 'orbit\venv'
+    foreach ($candidate in @($venv, "$env:LOCALAPPDATA\Orbit\venv")) {
+        $py = Join-Path $candidate 'Scripts\python.exe'
+        if (!(Test-Path "$candidate\pyvenv.cfg") -or !(Test-Path $py)) { continue }
+        & $py -B .\orbit_runtime.py $candidate
+        if ($LASTEXITCODE -eq 0) {
+            & $py -m pip show openai-codex
+            return
+        }
+    }
+    if (!(Test-Path $venv)) {
+        python3 -m venv $venv
+        if ($LASTEXITCODE) { throw 'Could not create the Orbit environment' }
+    }
+    $py = Join-Path $venv 'Scripts\python.exe'
+    if (!(Test-Path "$venv\pyvenv.cfg") -or !(Test-Path $py)) { throw 'Invalid Orbit environment' }
+    & $py -m pip install openai-codex==0.180.0
+    if ($LASTEXITCODE) { throw 'Could not install the Orbit SDK' }
+    & $py -B .\orbit_runtime.py $venv
+    if ($LASTEXITCODE) { throw 'Orbit SDK probe failed' }
+    & $py -m pip show openai-codex
+}
 ```
 
 On Windows, Orbit also checks the previous `%LOCALAPPDATA%\Orbit\venv` location when the preferred environment is missing or incompatible. An existing compatible installation there needs no migration.
 
-If no compatible environment is found, Orbit keeps the original interpreter. Native and the dashboard remain available. The original interpreter can still provide the pinned SDK, including in a separate development host launched with `uv run --no-project --with openai-codex==0.180.0 python -B dashboard/plugin/orbit.py --stdio` from the repository root.
+If no compatible environment is found, Orbit keeps the original interpreter. Native and the dashboard remain available. The original interpreter can still provide a compatible SDK, including in a separate development host launched with `uv run --no-project --with openai-codex==0.180.0 python -B dashboard/plugin/orbit.py --stdio` from the repository root.
 
-Check that the reported version is `0.180.0` and the package location is inside the environment. Restart Codex normally after setup. To try a Session, send `$orbit:coordinator Use an independent session to check these export rows for duplicate pairs: A/west, B/west, A/east, A/west. Report the matching row numbers.`
+Confirm that the probe passes and the package location is inside the environment. Restart Codex normally after setup. To try a Session, send `$orbit:coordinator Use an independent session to check these export rows for duplicate pairs: A/west, B/west, A/east, A/west. Report the matching row numbers.`
 
-To use Native only, skip SDK installation, set `ORBIT_SESSIONS=0` in the environment that launches Codex and restart the host. Orbit skips environment selection and exposes 11 tools. With Sessions enabled, the process shares three active Session turns across teams by default. Set a positive `ORBIT_SESSION_LIMIT` before launch or specify `limits.session_turns` in the personal file. When both are set, the lower ceiling applies.
+By default Orbit sets no ceiling on concurrent Session turns. Set a positive `ORBIT_SESSION_LIMIT` before launch or specify `limits.session_turns` in the personal file to cap concurrent turns across teams in one process. When both are set, the lower ceiling applies. User and host limits still apply.
 
-For a team linked to the current conversation, `orbit_session_list(team)` returns `team`, `limit`, `active`, `runtime_issue` and `sessions`. Check `runtime_issue` for CLI availability and SDK errors. Orbit probes the pinned version and imports the SDK components used by the Worker. This check starts no model. Login, model access and read-only policy checks still depend on a successful Session launch. If the SDK is missing, independent sessions are unavailable and Native work remains available. Session handles stop working and answers expire when the process exits. The shared task record persists.
+App Server threads are ephemeral by default. Set `ORBIT_SESSION_PERSIST=1` before launching Codex if you want Codex to retain them. Orbit's Session handles and pending follow-ups remain local to the running process. A restart does not resume work automatically.
 
-The Coordinator can continue a completed turn with `orbit_session_send`. When full sharing is allowed, `orbit_session_relay(team, source, source_turn, session, target_turn, message)` sends the **entire latest public source answer** plus the instruction to the target session. Review the answer first and relay only material safe to share. Both turns must be the latest completed turns for distinct current running tasks on the same team. Supply their exact turn IDs. Each target can receive a given source turn only once. Follow-ups must honor the same sharing restrictions.
+For a team linked to the current conversation, `orbit_session_list(team)` returns `team`, `limit`, `active`, `runtime_issue` and `sessions`. Check `runtime_issue` for CLI availability and SDK errors. Orbit checks that the SDK components used by the Worker can load. This check starts no model. Login, model access and [Session permissions](#session-permissions) still require verification at launch. If the SDK is missing, independent sessions are unavailable and Native work remains available. Session handles stop working and answers expire when the process exits. The shared task record persists.
+
+The Coordinator can send follow-ups with `orbit_session_send`. A message sent during an active turn queues until that turn finishes successfully. Check `orbit_session_read` for pending or unstarted work. When full sharing is allowed, `orbit_session_relay(team, source, source_turn, session, target_turn, message)` sends the **entire latest public source answer** plus the instruction to the target session. Review the answer first and relay only material safe to share. Both turns must be the latest completed turns for distinct current running tasks on the same team. Supply their exact turn IDs. Follow-ups must honor the same sharing restrictions.
 
 ## Views
 
@@ -141,16 +182,16 @@ node --test dashboard/tests/*.test.cjs
 python3 build.py --check
 ```
 
-The Python tests use disposable local indexes. The Session dashboard test uses simulated Workers by default. Node is needed only for the JavaScript tests. The plugin never runs a selected workspace's build script.
+The Python tests use disposable local indexes. The Session dashboard test uses simulated Workers by default. Node is needed only for the JavaScript tests. Opening the dashboard does not run the selected workspace's build script.
 
 ### Optional live Session check
 
-From the repository root, run the following only if you want to spend model usage. It uses the signed-in Codex CLI and sends three short synthetic requests to the default model across two ephemeral Sessions, including one relay. The test creates a disposable conversation index and Orbit database. It adds a synthetic Native Worker with 82 tokens and reports that fixture separately from measured Session usage. It checks the live dashboard JSON for directed exchanges, cumulative usage and private data leaks, then closes the Session registry and repeats the checks from saved receipts. It does not exercise desktop rendering.
+After opting in with `ORBIT_SESSIONS=1`, run the following from the repository root only if you want to spend model usage. It uses the signed-in Codex CLI and sends three short synthetic requests to the default model across two ephemeral Sessions, including one relay. The test creates a disposable conversation index and Orbit database. It adds a synthetic Native Worker with 82 tokens and reports that fixture separately from measured Session usage. It checks the live dashboard JSON for directed exchanges, cumulative usage and private data leaks, then closes the Session registry and repeats the checks from saved receipts. It does not exercise desktop rendering.
 
 ```sh
 "${CODEX_HOME:-$HOME/.codex}/orbit/venv/bin/python" -B dashboard/tests/test_session_dashboard.py --live -v
 ```
 
-In PowerShell, with `$venv` from the setup steps above, run `& "$venv\Scripts\python.exe" -B dashboard/tests/test_session_dashboard.py --live -v`.
+In PowerShell, run `& "$HOME\.codex\orbit\venv\Scripts\python.exe" -B dashboard/tests/test_session_dashboard.py --live -v` with the path adjusted for a custom Codex home.
 
 See the [Phase 0 App Server experiment](phase0/README.md) for a separate, optional live check.

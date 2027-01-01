@@ -65,6 +65,22 @@ test('review accepts zero limits and rejects invalid budgets and incompatible mo
   assert.ok(page.validatePolicy(draft));
 });
 
+test('unrestricted settings display no Session cap and accept host model preferences', () => {
+  const {page, delegation, render, click} = fixture();
+  const item = delegation.items[0];
+  item.preview.limit = null;
+  item.settings.models = {};
+  item.settings.worker.model = 'host-model';
+  item.settings.worker.effort = 'host-effort';
+  assert.equal(page.validatePolicy(item.settings), '');
+  assert.match(render(), /Active shared Session turns · 1 · No cap/);
+  assert.match(render(), /Any supported model/);
+  delegation.sessions_enabled = false;
+  assert.match(render(), /ORBIT_SESSIONS=1/);
+  click('edit');
+  assert.match(render(), /input data-setting="worker.model" value="host-model"/);
+});
+
 test('a draft survives dashboard refresh and stays local to its selected Coordinator', () => {
   const {page, calls, session, render, click, editTotal} = fixture();
   const current = () => page.policyState(session);

@@ -1,6 +1,6 @@
 # Personalized agents
 
-Orbit brings the team dashboard, on-demand Coordinator and shared tasks together in one Codex plugin. The Coordinator can combine native agents with independent App Server sessions for reviews of supplied material.
+Orbit brings the team dashboard, on-demand Coordinator and shared tasks together in one Codex plugin. It uses Native agents by default. [App Server sessions](dashboard/README.md#independent-app-server-sessions) are optional and disabled on a standard installation.
 
 ## Install Orbit on a new computer
 
@@ -27,17 +27,44 @@ or skills, change unrelated settings, start a team or launch a model.
    If the source or ref differs, is unclear, or uses a local checkout,
    stop and report the mismatch. Stop on any marketplace errors.
 3. Run codex plugin add orbit@personal-agents --json
-4. Unless ORBIT_SESSIONS=0, create or reuse a dedicated environment at
-   CODEX_HOME/orbit/venv (default ~/.codex/orbit/venv) using python3 -m venv.
-   Use its bin/python on macOS or Scripts/python.exe on Windows to run
-   -m pip install openai-codex==0.180.0 if needed. Verify the version with
-   that same interpreter. Never activate the environment or copy launchers.
-   If setup fails, continue checking Native and report the Session blocker.
+4. Skip this entire step unless the Codex host has ORBIT_SESSIONS=1.
+   Leave App Server sessions off by default. Do not enable them, install
+   an SDK or create a virtual environment for a standard installation.
+
+   For an opted-in host, set up the SDK separately. The plugin installer
+   does not install it. Reuse a compatible installation when available.
+   Get the installed Orbit version from
+   codex plugin list --marketplace personal-agents --json. Use the
+   desktop app's CODEX_HOME (default ~/.codex). Run the probe from
+   <CODEX_HOME>/plugins/cache/personal-agents/orbit/<installed-version>
+   after confirming orbit_runtime.py is there. The marketplace source
+   may differ from the installed version.
+   Windows PowerShell:
+   $root = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { "$HOME\.codex" }
+   $V = "$root\orbit\venv"
+   $P = "$V\Scripts\python.exe"
+   macOS/Linux:
+   V="${CODEX_HOME:-$HOME/.codex}/orbit/venv"
+   P="$V/bin/python"
+   If the interpreter exists, probe it:
+   Windows PowerShell: & "$P" -B .\orbit_runtime.py "$V"
+   macOS/Linux: "$P" -B ./orbit_runtime.py "$V"
+   Exit 0 verifies Python, the required Worker imports.
+   If the probe passes, go to step 5. On Windows, try the same probe
+   with V and P under %LOCALAPPDATA%\Orbit\venv before installing.
+   If that passes, go to step 5. Otherwise use the CODEX_HOME paths.
+   If V is absent, run python3 -m venv "$V". For a new environment or a
+   missing or incompatible SDK, install the tested version in that venv:
+   Windows PowerShell: & "$P" -m pip install openai-codex==0.180.0
+   macOS/Linux: "$P" -m pip install openai-codex==0.180.0
+   Repeat the probe after installation. Never install globally or with
+   --user, activate the venv, copy launchers or modify the plugin cache.
+   On failure report the Session blocker and continue Native checks.
 5. Run codex plugin list --marketplace personal-agents --json
    Verify that orbit@personal-agents is installed and enabled. Check that
    the installed Orbit MCP server starts and answers tools/list via stdio.
-   Expect 17 tools by default or 11 with ORBIT_SESSIONS=0. Discovery alone
-   does not verify SDK readiness. Report SDK and CLI checks separately.
+   Expect 11 tools by default or 17 with ORBIT_SESSIONS=1. Only when
+   enabled, report SDK and CLI checks separately from tool discovery.
    Report the version, install path, checks and any unresolved problems.
    Tell me how to open the dashboard and invoke Coordinator in a new chat.
 ```

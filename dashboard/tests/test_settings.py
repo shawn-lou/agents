@@ -21,13 +21,18 @@ class SettingsTests(unittest.TestCase):
         self.root = str(uuid4())
         self.enterContext(patch.dict(os.environ))
         os.environ.pop("ORBIT_SESSION_LIMIT", None)
+        os.environ.pop("ORBIT_SESSIONS", None)
 
     def command(self, action, **args):
         return coordinators.command(self.home, self.root, dict(action=action, **args))
 
     def test_personal_defaults_and_shared_process_ceiling(self):
         defaults = policy.defaults(self.home)
-        self.assertEqual(defaults["models"], {"gpt-6.3-astra": {}})
+        self.assertEqual(defaults["models"], {})
+        self.assertEqual(defaults["limits"]["runtimes"], ["native"])
+        self.assertIsNone(defaults["limits"]["session_turns"])
+        self.assertIsNone(policy.session_limit(self.home))
+        self.assertEqual(policy.normalize(defaults), defaults)
         self.assertIsNone(defaults["limits"]["workers"])
         self.assertFalse(self.file.parent.exists())
         os.environ["ORBIT_SESSION_LIMIT"] = "6"
@@ -64,11 +69,21 @@ effort = "auto"
         os.environ["ORBIT_SESSION_LIMIT"] = "invalid"
         self.assertEqual(policy.session_limit(self.home), 0)
 
+    def test_unrestricted_models_accept_preferences_and_opt_in_enables_both_routes(self):
+        raw = dict(version=1, worker={"model": "other", "effort": "ultra"})
+        self.assertEqual(policy.normalize(raw)["worker"]["model"], "other")
+        self.assertEqual(policy.normalize({"version": 1, "limits": {"runtimes": ["session"]}})["limits"]["runtimes"],
+                         ["session"])
+        os.environ["ORBIT_SESSIONS"] = "1"
+        self.assertEqual(policy.defaults(self.home)["limits"]["runtimes"], ["native", "session"])
+        os.environ["ORBIT_SESSION_LIMIT"] = "0"
+        self.assertEqual(policy.session_limit(self.home), 0)
+
     def test_invalid_preferences_cannot_expand_policy(self):
         for change in (
             dict(version=True), dict(tools=["all"]), dict(limits={"workers": False}),
             dict(limits={"parallel_workers": 1.5}), dict(limits={"session_turns": 0}),
-            dict(limits={"runtimes": []}), dict(worker={"model": "unlisted"}),
+            dict(limits={"runtimes": []}), dict(models={"model": {}}, worker={"model": "unlisted"}),
             dict(models={"example": {"efforts": []}}),
             dict(models={"example": {"efforts": ["low"]}}, worker={"effort": "high"}),
             dict(leader={"runtime": "session"}), dict(advanced={"max_followups": -1}),

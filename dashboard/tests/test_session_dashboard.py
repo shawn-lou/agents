@@ -12,8 +12,9 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from test_sessions import FakeWorker
+from test_sessions import FakeWorker, fixture_policy
 import orbit
+import parent_policy
 import session_sdk
 import sessions
 
@@ -54,10 +55,12 @@ class SessionDashboardTests(unittest.TestCase):
 
         # Redirect the Orbit store only. The optional ephemeral SDK uses the normal CLI login.
         self.enterContext(patch.object(orbit, "codex_home", return_value=home))
+        # Both variants use the same synthetic parent in a temporary read-only sandbox.
+        self.enterContext(patch.object(parent_policy, "resolve", return_value=fixture_policy(self.project)))
         self.enterContext(patch.dict(os.environ, ORBIT_LIBRARY=str(self.project)))
         os.environ.pop("CODEX_THREAD_ID", None)
         if not LIVE:
-            os.environ.pop("ORBIT_SESSIONS", None)
+            os.environ["ORBIT_SESSIONS"] = "1"
             os.environ.pop("ORBIT_SESSION_LIMIT", None)
             self.enterContext(patch.object(session_sdk, "Worker", MeasuredWorker))
             self.enterContext(patch.object(session_sdk, "runtime_issue", return_value=None))

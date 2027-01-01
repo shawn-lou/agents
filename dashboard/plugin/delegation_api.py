@@ -4,6 +4,7 @@ import json
 import sqlite3
 
 import coordinators
+from orbit_runtime import SESSIONS_DISABLED, sessions_enabled
 import sessions
 import teamwork
 
@@ -65,16 +66,16 @@ def panel(home, root):
             item["preview"] = None
         items.append(item)
     return {"thread": root, "editable": True, "current": view["current"], "items": items,
-            "defaults": view["defaults"], "sessions_enabled": bool(sessions.tools())}
+            "defaults": view["defaults"], "sessions_enabled": sessions_enabled()}
 
 
 def runtime(home):
     """Report shared capacity before team creation without starting a client."""
     capacity = sessions.preview(home, None)
-    enabled = bool(sessions.tools())
+    enabled = sessions_enabled()
     if not enabled:
-        issue = "Session tools are disabled by ORBIT_SESSIONS=0."
-    elif not capacity["limit"]:
+        issue = SESSIONS_DISABLED
+    elif capacity["limit"] == 0:
         issue = sessions.LIMIT_ERROR
     else:
         from session_sdk import runtime_issue

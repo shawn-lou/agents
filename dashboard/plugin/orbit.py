@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import sqlite3
 import sys
+import threading
 import time
 
 sys.dont_write_bytecode = True
@@ -307,19 +308,49 @@ def dispatch(method, params):
 
 
 def stdio():
+    from approval_bridge import Forms
+
+    lock = threading.Lock()
+
+    def send(message):
+        with lock:
+            print(json.dumps(message, separators=(",", ":")), flush=True)
+
+    forms = Forms(send)
+    try:
+        _serve(forms, send)
+    finally:
+        forms.cancel()
+
+
+def _serve(forms, send):
     for line in sys.stdin.buffer:
         result = {"jsonrpc": "2.0", "id": None}
         try:
             request = json.loads(line)
             if not isinstance(request, dict) or request.get("jsonrpc") != "2.0":
                 raise ValueError()
+            if "method" not in request and ("result" in request or "error" in request):
+                forms.reply(request)
+                continue
             if "id" not in request:
+                if request.get("method") == "notifications/cancelled":
+                    params = request.get("params")
+                    if isinstance(params, dict) and params.get("requestId") is not None:
+                        forms.cancel(params["requestId"])
                 continue
             result["id"] = request["id"]
             params = request.get("params", {})
             if not isinstance(params, dict):
                 raise ValueError()
-            result["result"] = dispatch(request.get("method"), params)
+            method = request.get("method")
+            result["result"] = dispatch(method, params)
+            if method == "initialize":
+                forms.initialize(params)
+            if (method == "tools/call" and params.get("name") == "orbit_session_read"
+                    and not result["result"].get("isError")
+                    and forms.offer(result, lambda p=params: sessions.active_approvals(p, codex_home()))):
+                continue
         except json.JSONDecodeError:
             result["error"] = {"code": -32700, "message": "Invalid JSON"}
         except LookupError:
@@ -328,7 +359,7 @@ def stdio():
             result["error"] = {"code": -32602, "message": "Invalid parameters"}
         except Exception:
             result["error"] = {"code": -32603, "message": "Orbit could not complete the request"}
-        print(json.dumps(result, separators=(",", ":")), flush=True)
+        send(result)
 
 
 def main():

@@ -7,19 +7,28 @@ import tempfile
 from threading import Event
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugin"))
 import orbit
+import parent_policy
 import session_sdk
 import sessions
 from session_sdk import Worker
 
 
+def fixture_policy(cwd):
+    return dict(cwd=str(cwd), sandbox="read-only", sandboxPolicy=dict(type="readOnly", networkAccess=False),
+                approvalPolicy="on-request", approvalsReviewer="user")
+
+
 class FakeWorker:
-    def __init__(self, model=None, effort=None, allowed_efforts=None):
-        self.observed_model = model or session_sdk.MODEL
+    def __init__(self, model=None, effort=None, allowed_efforts=None, policy=None):
+        self.policy = policy or fixture_policy(os.environ["CODEX_HOME"])
+        self.approvals = Mock(pending=False)
+        self.observed_model = model or "host-default"
+        self.observed_provider = "local-provider"
         self.observed_effort = effort
         self.allowed_efforts = allowed_efforts
         self.thread_id = None
@@ -55,11 +64,12 @@ class SessionCase(unittest.TestCase):
         home = self.enterContext(tempfile.TemporaryDirectory())
         self.home = Path(home)
         self.enterContext(patch.dict(os.environ, CODEX_HOME=home))
-        os.environ.pop("ORBIT_SESSIONS", None)
+        os.environ["ORBIT_SESSIONS"] = "1"
         os.environ.pop("ORBIT_SESSION_LIMIT", None)
         os.environ.pop("CODEX_THREAD_ID", None)
         self.enterContext(patch("shutil.which", return_value="codex"))
         self.enterContext(patch("session_sdk.sdk_installed", return_value=True))
+        self.resolve = self.enterContext(patch.object(parent_policy, "resolve", return_value=fixture_policy(home)))
         self.worker = FakeWorker()
         self.factory = self.enterContext(patch("session_sdk.Worker", return_value=self.worker))
         self.addCleanup(sessions.close)
@@ -105,18 +115,66 @@ class SessionCase(unittest.TestCase):
 
 
 class SessionTests(SessionCase):
-    def test_session_tools_available_by_default_with_explicit_opt_out(self):
+    def test_session_tools_disclose_side_effects(self):
+        for tool in sessions.tools():
+            with self.subTest(name=tool["name"]):
+                reading = tool["name"] == "orbit_session_list"
+                self.assertEqual(tool["annotations"], dict(readOnlyHint=reading, openWorldHint=not reading,
+                                                           destructiveHint=not reading))
+
+    def test_missing_parent_policy_warns_on_list_but_permits_monitoring_and_stop(self):
+        target = self.launch()
+        self.resolve.side_effect = ValueError("No active turn")
+        listing = self.ok("session_list", team=self.team)
+        self.assertIn("Coordinator permissions", listing["runtime_issue"])
+        self.assertEqual(listing["sessions"][0]["session"], target["session"])
+        self.assertEqual(self.ok("session_read", **target)["status"], "running")
+        self.assertTrue(self.ok("session_stop", **target)["requested"])
+        self.wait_for(target, "interrupted")
+
+    def test_approval_requires_live_assignment_correct_team_and_unchanged_permissions(self):
+        target = self.launch()
+        params = dict(name="orbit_session_read", arguments=target, _meta=dict(threadId=self.thread))
+        approvals = self.worker.approvals
+        self.assertIsNone(sessions.active_approvals(params, self.home))
+        approvals.pending = True
+        self.assertIs(sessions.active_approvals(params, self.home), approvals)
+        for change in (dict(_meta=dict(threadId=str(uuid4()))), dict(name="orbit_session_stop"),
+                       dict(arguments=dict(target, team=self.ok("team_start")["team"])),
+                       dict(arguments=dict(target, approved=True))):
+            self.assertIsNone(sessions.active_approvals(dict(params, **change), self.home))
+        approvals.cancel.assert_not_called()
+        self.resolve.side_effect = ValueError("Unverifiable permissions")
+        self.assertIsNone(sessions.active_approvals(params, self.home))
+        approvals.cancel.assert_called_once()
+        self.resolve.side_effect = None
+        self.ok("task_set", **dict(self.task, revision=1, status="done"))
+        self.assertIsNone(sessions.active_approvals(params, self.home))
+        self.assertEqual(approvals.cancel.call_count, 2)
+
+    def test_parent_policy_resolution_fails_closed_before_dispatch(self):
+        self.resolve.side_effect = ValueError("PRIVATE-DIAGNOSTIC")
+        result = self.call("session_start", **self.start)
+        self.assertIn("Coordinator permissions", result["content"][0]["text"])
+        self.assertNotIn("PRIVATE-DIAGNOSTIC", str(result))
+        self.resolve.assert_called_once_with(self.home, self.thread)
+        self.factory.assert_not_called()
+        self.assertEqual(self.ok("session_list", team=self.team)["workers"], 0)
+
+    def test_session_tools_require_explicit_opt_in(self):
         def tools():
             return {t["name"] for t in orbit.dispatch("tools/list", {})["tools"]}
 
         enabled = tools()
         self.assertEqual(len(enabled), 17)
-        os.environ["ORBIT_SESSIONS"] = "0"
+        os.environ.pop("ORBIT_SESSIONS")
         self.assertEqual(len(tools()), 11)
         self.assertEqual(enabled - tools(), {"orbit_session_" + op for op in
                                            ("start", "read", "list", "send", "stop", "relay")})
-        with self.assertRaises(ValueError):
-            self.call("session_start", **self.start)
+        for value in ("0", "true", "2", ""):
+            os.environ["ORBIT_SESSIONS"] = value
+            with self.assertRaises(ValueError):
+                self.call("session_start", **self.start)
         self.factory.assert_not_called()
 
     def test_busy_retry_continuation_and_task_independence(self):
@@ -124,7 +182,6 @@ class SessionTests(SessionCase):
         self.assertEqual(self.ok("session_read", **target)["status"], "running")
         self.assertEqual(self.ok("session_start", **self.start)["session"], target["session"])
         self.reject("session_start", **dict(self.start, message="changed brief"))
-        self.reject("session_send", **target, message="too early")
         self.worker.release.set()
         first = self.wait_for(target, "completed")
         self.assertEqual(first["answer"], "Reply first brief")
@@ -165,6 +222,7 @@ class SessionTests(SessionCase):
             self.factory.assert_not_called()
 
     def test_parallel_limit_is_shared_across_teams_and_stop_frees_one_slot(self):
+        os.environ["ORBIT_SESSION_LIMIT"] = "3"
         second, third, fourth = FakeWorker(), FakeWorker(), FakeWorker()
         self.factory.side_effect = [self.worker, second, third, fourth]
         first = self.launch()
@@ -185,7 +243,23 @@ class SessionTests(SessionCase):
         self.ok("session_start", **dict(self.start, task="next"))
         self.assertTrue(fourth.started.wait(3))
 
-    def test_relay_binds_both_turns_and_forwards_evidence_once(self):
+    def test_parallel_workers_have_no_implicit_ceiling_or_brief_size_limit(self):
+        workers = [self.worker, FakeWorker(), FakeWorker(), FakeWorker()]
+        self.factory.side_effect = workers
+        self.start["message"] = "a" * 32001
+        first = self.launch()
+        for index, worker in enumerate(workers[1:]):
+            self.launch("task" + str(index), worker)
+        listing = self.ok("session_list", team=self.team)
+        self.assertIsNone(listing["limit"])
+        self.assertEqual(listing["active"], 4)
+        self.assertEqual(self.worker.messages, [self.start["message"]])
+        self.worker.release.set()
+        self.wait_for(first, "completed")
+        self.ok("session_send", **first, message="b" * 32001)
+        self.assertEqual(self.wait_for(first, "completed")["answer"], "Reply " + "b" * 32001)
+
+    def test_relay_binds_both_turns_and_allows_new_requests_for_same_evidence(self):
         second, third = FakeWorker(), FakeWorker()
         self.factory.side_effect = [self.worker, second, third]
         source = self.launch()
@@ -198,7 +272,7 @@ class SessionTests(SessionCase):
                      message="Review the evidence")
         for change in (dict(source_turn=str(uuid4())), dict(target_turn=str(uuid4())),
                        dict(source=b["session"], source_turn=b["turn"]),
-                       dict(source=c["session"], source_turn=c["turn"]), dict(message="x" * 32000)):
+                       dict(source=c["session"], source_turn=c["turn"])):
             self.reject("session_relay", **dict(relay, **change))
         self.ok("session_relay", **relay)
         receipt = self.wait_for(target, "completed")
@@ -208,12 +282,15 @@ class SessionTests(SessionCase):
         self.assertNotIn(b["answer"], second.messages[-1])
         self.assertNotIn(c["answer"], second.messages[-1])
         self.assertIn(relay["message"], second.messages[-1])
-        self.reject("session_relay", **dict(relay, target_turn=receipt["turn"]))
+        self.reject("session_relay", **relay)
+        self.ok("session_relay", **dict(relay, target_turn=receipt["turn"], message="x" * 32001))
+        receipt = self.wait_for(target, "completed")
+        self.assertIn("x" * 32001, second.messages[-1])
         self.ok("session_send", **source, message="More details")
         updated = self.wait_for(source, "completed")
         self.ok("task_set", **self.task, revision=1, scope="Changed")
         self.reject("session_relay", **dict(relay, source_turn=updated["turn"], target_turn=receipt["turn"]))
-        self.assertEqual(len(second.messages), 2)
+        self.assertEqual(len(second.messages), 3)
 
     def test_startup_error_does_not_return_private_diagnostics(self):
         with patch.object(self.worker, "run", side_effect=RuntimeError("PRIVATE-DIAGNOSTIC")):
@@ -305,6 +382,70 @@ class CoordinatorSessionTests(SessionCase):
     def finish(self, target, worker):
         worker.release.set()
         return self.wait_for(target, "completed")
+
+    def test_host_defaults_and_observed_rerouting_respect_only_explicit_restrictions(self):
+        target, worker = self.begin(self.start)
+        self.assertIsNone(self.factory.call_args.kwargs["model"])
+        self.assertIsNone(self.factory.call_args.kwargs["effort"])
+        worker.observed_model = "rerouted-model"
+        first = self.finish(target, worker)
+        self.assertIsNone(first["model"])
+        self.assertEqual(first["observed_model"], "rerouted-model")
+        self.assertEqual(first["observed_provider"], "local-provider")
+        self.ok("session_send", **target, message="more")
+        self.wait_for(target, "completed")
+        explicit, other = self.begin(dict(self.assignment("explicit"), model="custom", effort="high"))
+        self.assertEqual(self.finish(explicit, other)["model"], "custom")
+        self.configure(models={"custom": {}})
+        self.reject("session_send", **target, message="now excluded")
+
+    def test_running_turn_queues_followups_in_order_without_consuming_parallel_slots(self):
+        os.environ["ORBIT_SESSION_LIMIT"] = "1"
+        self.configure(limits=dict(parallel_workers=1), advanced=dict(max_followups=2))
+        target, worker = self.begin(self.start)
+        for i, text in enumerate(("next", "last"), 1):
+            reply = self.ok("session_send", **target, message=text)
+            self.assertEqual((reply["queued"], reply["followups"]), (i, 0))
+        self.reject("session_send", **target, message="over budget")
+        self.assertEqual(worker.messages, ["first brief"])
+        final = self.finish(target, worker)
+        self.assertEqual((final["followups"], final["queued"], final["unstarted"]), (2, 0, 0))
+        self.assertEqual(worker.messages, ["first brief", "next", "last"])
+        self.assertEqual(final["answer"], "Reply last")
+
+    def test_queue_rechecks_permissions_before_sending(self):
+        target, worker = self.begin(self.start)
+        self.ok("session_send", **target, message="changed policy")
+        self.resolve.return_value = dict(self.resolve.return_value, approvalPolicy="never")
+        final = self.finish(target, worker)
+        self.assertEqual(worker.messages, ["first brief"])
+        self.assertEqual((final["queued"], final["unstarted"], final["followups"]), (0, 1, 0))
+        self.assertIn("permissions changed", final["queue_error"])
+
+    def test_queue_cleared_on_stop(self):
+        target, worker = self.begin(self.start)
+        self.ok("session_send", **target, message="must not run")
+        self.ok("session_stop", **target)
+        final = self.wait_for(target, "interrupted")
+        self.assertEqual((final["queued"], final["unstarted"]), (0, 1))
+        self.assertEqual(worker.messages, ["first brief"])
+
+    def test_parent_policy_applies_to_start_and_cannot_be_overridden_or_reused_after_change(self):
+        parent = dict(fixture_policy(self.home), sandbox="danger-full-access",
+                      sandboxPolicy=dict(type="dangerFullAccess"), approvalPolicy="never")
+        self.reject("session_start", **self.start, policy=parent)
+        self.resolve.return_value = parent
+        target, worker = self.begin(self.start)
+        self.assertEqual(worker.policy, parent)
+        first = self.finish(target, worker)
+        source, peer = self.begin(self.assignment("peer"))
+        sent = self.finish(source, peer)
+        self.resolve.return_value = fixture_policy(self.home)
+        self.reject("session_send", **target, message="stale")
+        self.reject("session_relay", **target, source=sent["session"], source_turn=sent["turn"],
+                    target_turn=first["turn"], message="stale")
+        self.assertEqual(worker.messages, ["first brief"])
+        self.assertEqual(self.ok("session_read", **target)["followups"], 0)
 
     def test_exact_pins_schema_and_stable_retry_after_preferences_change(self):
         models = dict(writer={"efforts": ["low"]}, judge={"efforts": ["high", "medium"]})

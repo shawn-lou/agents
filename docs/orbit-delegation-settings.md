@@ -1,6 +1,6 @@
 # Orbit delegation settings
 
-**Design for Phase 3 · Baseline 0.8.0.** Each new Coordinator gets independent settings. Save a change in the live dashboard or in chat. It takes effect on the next user turn for that Coordinator, in the same conversation. Active Workers keep their current settings. Orbit 0.8.0 only observes activity in the dashboard. It has no settings editor or startup confirmation yet.
+Each new Coordinator gets independent settings. Save a change in the live dashboard or in chat. It takes effect on the next user turn for that Coordinator, in the same conversation. Active Workers keep their current settings. Native is available by default. [Enabling App Server sessions](../dashboard/README.md#independent-app-server-sessions) is a separate host setting.
 
 [Startup](#startup) · [Quick start](#quick-start) · [Controls](#controls) · [Selection](#selection) · [Worker budgets](#worker-budgets) · [Preview and recovery](#preview-and-recovery) · [Phase 3 implementation](#phase-3-implementation)
 
@@ -8,7 +8,7 @@
 
 Every explicit **new Coordinator** activation begins with a short question in the user's language, even when the user already supplied a task. Show the actual resolved configuration after applying any instructions in that request. Include the eligible runtimes, allowed models, effort policy, total and parallel Worker limits, Session capacity and any material restrictions. Distinguish a configured model from verified runtime access.
 
-> I have your request to review duplicate exports. This Coordinator can use Native and Session Workers with gpt-6.3-astra. Effort is automatic. Up to four Workers can participate, two at once. The shared Session limit is three. Model access is checked at launch. Keep these settings or change them?
+> I have your request to review duplicate exports. This Coordinator can use Native and Session Workers with gpt-6.3-astra. Effort is automatic. Up to four Workers can participate, two at once. You have enabled Sessions without a shared turn limit. Model access is checked at launch. Keep these settings or change them?
 
 Offer **Keep and continue** and **Change settings**, plus a typed response. If there is no task, combine both questions in one turn, for example “What should I coordinate, and would you like to keep these settings or change them?” Preserve the original task in the conversation. Wait before creating the team or delegating. Silence, an ambiguous answer and an unsaved form leave the question open. “Use two Workers and proceed” confirms the revised settings if valid. A request to edit opens the choices without starting work.
 
@@ -53,18 +53,18 @@ model = "gpt-6.3-astra"
 effort = "high"
 ```
 
-An explicit Leader can still choose how to staff its branch. The Leader's high effort applies to its own work. Workers in that branch use Worker settings. To keep everything Native, add `runtimes = ["native"]` **inside `[limits]`**. To allow only one model and effort, specify just one model table with one effort.
+An explicit Leader can still choose how to staff its branch. The Leader's high effort applies to its own work. Workers in that branch use Worker settings. To keep Workers Native even when Sessions are enabled, add `runtimes = ["native"]` **inside `[limits]`**. To allow only one model and effort, specify just one model table with one effort.
 
 ## Controls
 
 | Personal field | Meaning when present | When omitted |
 | --- | --- | --- |
-| `version` | Integer `1`, required in a settings file | An absent file preserves 0.8 delegation defaults |
-| `limits.runtimes` | Nonempty subset of `["native", "session"]` for Workers | Both eligible. Apply host and environment limits |
+| `version` | Integer `1`, required in a settings file | Use the built-in defaults if no file exists |
+| `limits.runtimes` | Nonempty subset of `["native", "session"]` for Workers | Native by default. Both eligible with `ORBIT_SESSIONS=1` |
 | `limits.workers` | Maximum distinct Workers admitted over the coordinated request, including all branches | No additional Orbit maximum |
 | `limits.parallel_workers` | Maximum simultaneous active Worker turns across both routes in this team | Coordinator chooses within live capacity |
-| `limits.session_turns` | Positive process-wide ceiling on concurrent Session turns across teams. Read-only in the Coordinator editor | Three unless overridden by the launch environment |
-| `models."<id>"` | Declaring any model tables replaces the built-in allowlist. Match exact model IDs | Only `gpt-6.3-astra` |
+| `limits.session_turns` | Positive process-wide ceiling on concurrent Session turns across teams. Read-only in the Coordinator editor | No Orbit ceiling unless set in the launch environment |
+| `models."<id>"` | A nonempty model list restricts selection to those exact model IDs | Any host-supported model |
 | `models."<id>".efforts` | Nonempty set of permitted effort names for this model | Leave effort to the host unless explicitly selected |
 | `defaults.model`, `defaults.effort` | Preferred model and effort for delegates, each an exact name or `"auto"` | Automatic |
 | `worker.model`, `worker.effort`, `leader.model`, `leader.effort` | Role preference. `"auto"` clears that inherited preference | Inherit `defaults` |
@@ -72,9 +72,9 @@ An explicit Leader can still choose how to staff its branch. The Leader's high e
 
 Use nonnegative integers for Worker limits. Zero disables Worker dispatch. The Coordinator may still answer simple questions. If standing instructions require delegation, report the conflict and leave the work pending. Zero never authorizes direct implementation or an unrequested Leader. Reject booleans, fractions and negative counts. A parallel limit above the total adds no capacity. Session concurrency must be positive.
 
-The environment switch `ORBIT_SESSIONS=0` always hides the six Session tools. A personal runtime restriction filters delegation and keeps inspection and stop available for existing work. When `ORBIT_SESSION_LIMIT` is set, use the smaller of that positive ceiling and any configured Session ceiling. When neither is set, use three. Preserve the existing diagnostic for an invalid environment value.
+Only `ORBIT_SESSIONS=1` exposes the six Session tools. Saved runtime preferences do not enable the tools. A personal runtime restriction filters delegation and keeps inspection and stop available for existing work. Use the lower of `ORBIT_SESSION_LIMIT` and `limits.session_turns` when both are set. With neither configured, the process has no Orbit ceiling.
 
-Keep exact counts, role requests, branch grants, assignment pins, scope, deadline and evidence requirements in the live request. A standing preference never creates a Leader. Leaders remain Native in Phase 3. A Worker-only runtime restriction does not move the Coordinator or Leader. A user constraint covering **all** delegated agents can make a requested Leader infeasible.
+Keep exact counts, role requests, branch grants, assignment pins, scope, deadline and evidence requirements in the live request. A standing preference never creates a Leader. A Worker-only runtime restriction does not move the Coordinator or Leader. A user constraint covering **all** delegated agents can make a requested Leader infeasible.
 
 ### Optional advanced controls
 
@@ -95,7 +95,7 @@ independent_review = "prefer"
 
 All branches inherit these controls. A branch can restrict sharing, require fresh context or lower the follow-up ceiling. It can adjust review preferences within the user's mandate. Native communication and excerpt selection rely on the delegator's judgment. Orbit can directly reject prohibited Session relays and count Session follow-ups.
 
-**Fixed boundaries.** Keep [Session isolation](../dashboard/plugin/session_sdk.py), approvals, SDK compatibility, stop handling, message size, revision checks, relay provenance, tool access and credential management outside these settings. The current Session route receives supplied material in a temporary read-only workspace. Checkout access and edits require Native. This file grants no tools or permissions and never changes the active chat's model, personal Codex configuration or unrelated projects' files.
+**Host permissions.** Session Workers use the Coordinator's working directory, sandbox, approval policy and reviewer. Codex determines tool availability. Delegation settings cannot grant permissions or change the active chat's model. See [Session permissions](../dashboard/README.md#session-permissions).
 
 ## Selection
 
@@ -113,11 +113,11 @@ All branches inherit these controls. A branch can restrict sharing, require fres
 | --- | --- |
 | Main conversation | Codex controls its current runtime. Orbit reports observed values where available. A request about the main chat never becomes an automatic Worker override. |
 | Native delegates | Reuse the [Codex subagent settings](https://learn.chatgpt.com/docs/agent-configuration/subagents). Resolve each field from explicit spawn values, then `agents.default_subagent_model` or `agents.default_subagent_reasoning_effort`, then the parent. Apply any fixed field from an installed custom agent TOML last. A fixed model alone leaves the resolved effort intact. Bundled role references supply instructions and do not install custom agents. |
-| Session Workers | Use the selected [SDK](https://learn.chatgpt.com/docs/codex-sdk#python-library) and [App Server](https://learn.chatgpt.com/docs/app-server). Check provider policy via `configRequirements/read`. Pass `modelProvider = "openai"` on every `model/list` request, including pages fetched with the preceding `nextCursor`. Match the exact ID against `item.model` alone. List entries have no provider field. Inspect `supportedReasoningEfforts[].reasoningEffort` and `defaultReasoningEffort` on the matched entry. |
+| Session Workers | Use the selected [SDK](https://learn.chatgpt.com/docs/codex-sdk#python-library) and [App Server](https://learn.chatgpt.com/docs/app-server). Follow the configured provider and verify requested model and effort choices against the host. |
 
 In the audited Native host, model or effort overrides require explicit authority and a fresh `fork_turns="none"` invocation. A file preference alone may be insufficient. If a mandatory setting cannot be enforced by this host, exclude the route.
 
-For Session launches pass `model` and `modelProvider = "openai"` at `thread/start`. When selecting an effort, use `config.model_reasoning_effort`. Before sending the brief, verify that `ThreadStartResponse.modelProvider` is `"openai"`, the model matches and `reasoningEffort` satisfies the selection. With a restricted effort list, require a verified member even for Auto. If there is no restriction or preference, preserve the runtime default. Revalidate on any future resume. Treat a contradictory `model/rerouted` event as a discrepancy, stop further dispatch to that session and flag any output for review. Label unobserved values unknown. An SDK that cannot verify a required setting cannot advertise it as guaranteed.
+For Session launches, preserve the host defaults unless the user or applied settings specify a model or effort. Verify required choices before sending the brief. Revalidate on resume. Report any model rerouting and check that the actual selection remains within the user's constraints.
 
 Keep a session's selected pair stable. SDK `Thread.turn` and `Thread.run` overrides can persist into later turns. Send follow-ups and relays with the target's existing settings. Steering cannot change them. Use a new assignment for a changed pin. A relay never imports the source's model, effort or authority.
 
@@ -148,7 +148,7 @@ Export review · Coordinator A7
 Parallel Workers          2               4
 Preferred effort          Medium          High
 Workers used              3 of 4          3 of 4
-Session turns             2 of 3 shared
+Session turns             2 active, no shared ceiling
 Applies when you next message this Coordinator.
 ```
 
@@ -177,10 +177,10 @@ Use `tomllib` and one validator. Reject unknown keys, unsupported versions, malf
 
 | Trial | Expected result |
 | --- | --- |
-| Upgrade without settings | Preserve 0.8 Hybrid Auto, explicit coordination, Astra, no Session effort override and three concurrent Session turns by default. Existing environment switches still work |
+| Upgrade without settings | Native by default, no Session SDK required. `ORBIT_SESSIONS=1` enables Sessions with no extra model, effort or turn limit |
 | Missing SDK or Session switch off | Native settings remain visible. Native work continues when permitted. A Session-only assignment reports the specific blocker |
 | Two models with different effort support | Auto chooses a valid pair. An unsupported exact pair yields a conflict before dispatch. A host-pinned profile cannot silently override the request |
-| Model appears on page two | Both requests specify the OpenAI provider. Match the model ID on page two and reject a mismatched provider at thread start before sending any brief |
+| Configured model provider | Preserve the host's provider. Verify any requested model without forcing a different provider |
 | Two Leaders compete for the last slot | One admission. No branch double charge. Pending work waits. An idle Native Worker still counts toward the host cap |
 | Zero Workers or no follow-ups allowed | No implicit Coordinator implementation. With zero follow-ups a first turn can run, but a send or relay to that Worker cannot |
 | Retry after changing defaults, then relay | Reuse the original start receipt. A conflicting pin requires a new assignment. The target keeps its selected settings |

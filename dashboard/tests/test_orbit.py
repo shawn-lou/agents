@@ -121,15 +121,17 @@ class OrbitTests(unittest.TestCase):
         self.assertNotIn("developer_instructions", json.dumps(data))
 
     def test_dashboard_does_not_create_a_team(self):
+        self.env["ORBIT_SESSIONS"] = "1"
         _, tools, _, _, data = self.call()
         flags = {t["name"]: t["annotations"]["readOnlyHint"] for t in tools["tools"]}
         self.assertEqual({name for name, readonly in flags.items() if readonly},
                          {"orbit_get_dashboard", "orbit_open_panel", "orbit_team_read", "orbit_agent_context",
-                          "orbit_session_read", "orbit_session_list"})
+                          "orbit_session_list"})
         self.assertEqual({name for name, readonly in flags.items() if not readonly},
                          {"orbit_team_start", "orbit_task_set", "orbit_decision_add",
                           "orbit_reserve", "orbit_release", "orbit_session_start", "orbit_session_send",
-                          "orbit_session_stop", "orbit_session_relay", "orbit_coordinator", "orbit_settings_save"})
+                          "orbit_session_read", "orbit_session_stop", "orbit_session_relay",
+                          "orbit_coordinator", "orbit_settings_save"})
         save = next(t for t in tools["tools"] if t["name"] == "orbit_settings_save")
         self.assertEqual(save["_meta"]["ui"]["visibility"], ["app"])
         self.assertEqual(data["_meta"]["orbit"]["sessions"][0]["tasks"], [])
@@ -138,8 +140,10 @@ class OrbitTests(unittest.TestCase):
     def test_live_delegation_save_persists_without_applying_or_exporting(self):
         initial = self.tool("orbit_coordinator", dict(action="init", request_id="review",
                             label="Confidential review"), threadId=MAIN)["structuredContent"]
-        self.assertTrue(initial["runtime"]["sessions_enabled"])
-        self.assertEqual((initial["runtime"]["limit"], initial["runtime"]["process_active"]), (3, 0))
+        self.assertFalse(initial["runtime"]["sessions_enabled"])
+        self.assertEqual(initial["settings"]["limits"]["runtimes"], ["native"])
+        self.assertIn("ORBIT_SESSIONS=1", initial["runtime"]["runtime_issue"])
+        self.assertEqual((initial["runtime"]["limit"], initial["runtime"]["process_active"]), (None, 0))
         target = dict(activation=initial["activation"], revision=initial["revision"])
         self.tool("orbit_coordinator", dict(action="confirm", **target), threadId=MAIN)
         team = self.tool("orbit_team_start", {"activation": target["activation"]}, threadId=MAIN)["structuredContent"]
@@ -155,6 +159,8 @@ class OrbitTests(unittest.TestCase):
         self.assertNotIn(target["activation"], json.dumps(dashboard["structuredContent"]))
         panel = dashboard["_meta"]["orbit"]["sessions"][0]["delegation"]
         self.assertTrue(panel["editable"])
+        self.assertFalse(panel["sessions_enabled"])
+        self.assertEqual(panel["defaults"]["limits"]["runtimes"], ["native"])
         record, = panel["items"]
         self.assertEqual(record["settings"]["limits"]["workers"], 4)
         self.assertEqual((record["revision"], record["applied_revision"]), (2, 1))
@@ -193,12 +199,13 @@ class OrbitTests(unittest.TestCase):
             with patch.dict(os.environ, ORBIT_SESSIONS="0"), patch("session_sdk.runtime_issue") as probe:
                 runtime = dispatch("orbit_coordinator", dict(action="read"))["structuredContent"]["runtime"]
                 self.assertFalse(runtime["sessions_enabled"])
-                self.assertIn("ORBIT_SESSIONS=0", runtime["runtime_issue"])
+                self.assertIn("ORBIT_SESSIONS=1", runtime["runtime_issue"])
                 probe.assert_not_called()
 
     def test_session_list_reports_default_and_environment_limit(self):
+        self.env["ORBIT_SESSIONS"] = "1"
         team = self.tool("orbit_team_start", {}, threadId=MAIN)["structuredContent"]["team"]
-        for configured, expected in ((None, 3), ("1", 1)):
+        for configured, expected in ((None, None), ("1", 1)):
             if configured:
                 self.env["ORBIT_SESSION_LIMIT"] = configured
             listing = self.tool("orbit_session_list", {"team": team}, threadId=MAIN)["structuredContent"]

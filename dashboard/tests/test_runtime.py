@@ -14,7 +14,7 @@ import venv
 PLUGIN = Path(__file__).resolve().parents[1] / "plugin"
 sys.path.insert(0, str(PLUGIN))
 import orbit_runtime
-from session_sdk import SDK_VERSION
+from orbit_runtime import SDK_VERSION
 
 
 class RuntimeTests(unittest.TestCase):
@@ -26,6 +26,7 @@ class RuntimeTests(unittest.TestCase):
         self.env = dict(os.environ, CODEX_HOME=str(self.home), LOCALAPPDATA=str(self.local))
         for key in ("ORBIT_SESSIONS", "VIRTUAL_ENV", "PYTHONPATH"):
             self.env.pop(key, None)
+        self.env["ORBIT_SESSIONS"] = "1"
         self.plugin = shutil.copytree(PLUGIN, root / "Installed Plugin")
         # Observe the interpreter that imports the server, independently of SDK probes.
         with (self.plugin / "delegation_api.py").open("a", encoding="utf-8") as module:
@@ -42,14 +43,12 @@ class RuntimeTests(unittest.TestCase):
         metadata.parent.mkdir()
         metadata.write_text(f"Name: openai-codex\nVersion: {SDK_VERSION}\n", encoding="utf-8")
         package = Path(site) / "openai_codex"
-        (package / "generated").mkdir(parents=True)
+        package.mkdir()
         (package / "__init__.py").write_text(
-            f"__version__ = '{SDK_VERSION}'\nCodexConfig = ExternalMessage = Thread = object\n",
+            "CodexConfig = ExternalMessage = object\nclass Thread:\n    read = turn = object\n",
             encoding="utf-8")
-        (package / "client.py").write_text("CodexClient = object\n", encoding="utf-8")
-        (package / "generated/v2_all.py").write_text(
-            "ConfigReadResponse = ConfigRequirementsReadResponse = ListMcpServerStatusResponse = object\n"
-            "MessagePhase = ModelListResponse = object\n", encoding="utf-8")
+        (package / "client.py").write_text(
+            "class CodexClient:\n    initialize = thread_start = object\n", encoding="utf-8")
         return python, metadata
 
     def discover(self, launcher=sys.executable):
@@ -58,7 +57,7 @@ class RuntimeTests(unittest.TestCase):
             [str(launcher), "-B", "./orbit.py", "--stdio"], cwd=self.plugin, env=self.env,
             input=json.dumps(request) + "\n", text=True, capture_output=True, check=True, timeout=10)
         tools = json.loads(result.stdout)["result"]["tools"]
-        self.assertEqual(len(tools), 11 if self.env.get("ORBIT_SESSIONS") == "0" else 17)
+        self.assertEqual(len(tools), 17 if self.env.get("ORBIT_SESSIONS") == "1" else 11)
         self.assertIn("orbit_get_dashboard", {item["name"] for item in tools})
         return Path((self.plugin / "prefix").read_text(encoding="utf-8")).resolve()
 
@@ -66,13 +65,22 @@ class RuntimeTests(unittest.TestCase):
         python, metadata = self.environment(self.venv)
         self.assertEqual(self.discover(), self.venv.resolve())
         self.assertEqual(self.discover(python), self.venv.resolve())
-        self.env["ORBIT_SESSIONS"] = "0"
-        self.assertEqual(self.discover(), Path(sys.prefix).resolve())
-        self.env.pop("ORBIT_SESSIONS")
-        metadata.write_text("Name: openai-codex\nVersion: 0.0.1\n", encoding="utf-8")
-        self.assertEqual(self.discover(), Path(sys.prefix).resolve())
+        metadata.write_text("Name: openai-codex\nVersion: 1.2.3\n", encoding="utf-8")
+        self.assertEqual(self.discover(), self.venv.resolve())
         metadata.unlink()
-        self.assertEqual(self.discover(), Path(sys.prefix).resolve())
+        self.assertEqual(self.discover(), self.venv.resolve())
+
+    def test_only_explicit_opt_in_probes_session_interpreters(self):
+        self.environment(self.venv)
+        self.env.pop("ORBIT_SESSIONS")
+        for value in (None, "0", "true", "2"):
+            if value is not None:
+                self.env["ORBIT_SESSIONS"] = value
+            with self.subTest(value=value), patch.dict(os.environ, self.env, clear=True), \
+                    patch("orbit_runtime._probe") as probe:
+                orbit_runtime.select_runtime(self.home)
+                probe.assert_not_called()
+                self.assertEqual(self.discover(), Path(sys.prefix).resolve())
 
     def test_default_home_and_incomplete_environment(self):
         self.env.pop("CODEX_HOME")
@@ -100,7 +108,7 @@ class RuntimeTests(unittest.TestCase):
 
     def test_missing_worker_import_and_current_interpreter_readiness(self):
         python, metadata = self.environment(self.venv)
-        (metadata.parent.parent / "openai_codex/generated/v2_all.py").unlink()
+        (metadata.parent.parent / "openai_codex/client.py").unlink()
         self.assertEqual(self.discover(), Path(sys.prefix).resolve())
         result = subprocess.run(
             [python, "-B", "-c", "import orbit_runtime; print(orbit_runtime.sdk_installed())"],
